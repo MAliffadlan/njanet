@@ -73,3 +73,20 @@ func TestPlausibleNameRejectsToolArtifacts(t *testing.T) {
 		}
 	}
 }
+
+func TestVendorEchoesName(t *testing.T) {
+	cases := []struct {
+		name, vendor string
+		want         bool
+	}{
+		{"Intel Corporate", "Intel", true},
+		{"Redmi Note 9", "Xiaomi Communications Co Ltd", false},
+		{"njanet-host", "", false},
+		{"", "Intel", false},
+	}
+	for _, c := range cases {
+		if got := vendorEchoesName(c.name, c.vendor); got != c.want {
+			t.Errorf("vendorEchoesName(%q,%q)=%v, mau %v", c.name, c.vendor, got, c.want)
+		}
+	}
+}

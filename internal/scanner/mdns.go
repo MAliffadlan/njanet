@@ -257,3 +257,14 @@ func plausibleVendor(vendor string) bool {
 	}
 	return true
 }
+
+// vendorEchoesName menandai "nama" yang sebenarnya cuma pabrikan: nmap
+// mengisinya ketika reverse DNS gagal, mis. "Intel Corporate" untuk MAC Intel.
+func vendorEchoesName(name, vendor string) bool {
+	n := strings.ToLower(strings.TrimSpace(name))
+	v := strings.ToLower(strings.TrimSpace(vendor))
+	if n == "" || v == "" || v == "unknown" {
+		return false
+	}
+	return strings.Contains(n, v) || strings.Contains(v, n)
+}

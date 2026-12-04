@@ -741,6 +741,11 @@ func (s *Scanner) nmapARPScan(ctx context.Context, nmapPath string) ([]*db.Devic
 			}
 
 			dev.Vendor = s.LookupVendor(dev.MAC)
+			// nmap mengisi kolom nama dengan pabrikan kalau reverse DNS kosong,
+			// mis. "Intel Corporate". Itu bukan nama perangkat.
+			if vendorEchoesName(dev.Hostname, dev.Vendor) {
+				dev.Hostname = ""
+			}
 			dev.DeviceType = s.detectDeviceType(dev)
 			devices = append(devices, dev)
 		}
@@ -906,6 +911,10 @@ func (s *Scanner) labelDevicesOne(d *db.Device) { // "unknown" diperlakukan sama
 	// kadang catatan teknis, bukan nama device. Buang yang tidak masuk akal
 	// supaya jatuh ke unnamedLabel yang lebih jujur.
 	if d.Hostname != "" && !plausibleName(d.Hostname) {
+		d.Hostname = ""
+	}
+	// Nama yang isinya cuma pabrikan juga bukan nama perangkat.
+	if vendorEchoesName(d.Hostname, d.Vendor) {
 		d.Hostname = ""
 	}
 	// hostname, sedangkan di sini nama mDNS sudah terpasang dan justru jadi

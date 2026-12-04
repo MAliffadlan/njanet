@@ -471,3 +471,14 @@ func (d *Database) UpdateScheduleIP(mac, ip string) error {
 	_, err := d.Exec("UPDATE schedules SET ip = ? WHERE mac = ?", ip, mac)
 	return err
 }
+
+// MarkOfflineBefore menandai offline semua device yang tidak terlihat sejak t.
+// Tanpa ini perangkat yang sudah lama pergi tetap dilaporkan online selamanya.
+func (d *Database) MarkOfflineBefore(t time.Time) (int64, error) {
+	res, err := d.Exec(`UPDATE devices SET online = 0 WHERE online = 1 AND last_seen < ?`, t)
+	if err != nil {
+		return 0, fmt.Errorf("mark offline: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
+}

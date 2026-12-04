@@ -33,6 +33,7 @@ func cmdScan(ifaceName string) {
 	fmt.Println()
 
 	ctx := context.Background()
+	scanStart := time.Now()
 	result, err := sc.Scan(ctx)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Scan error: %v\n", err)
@@ -42,6 +43,8 @@ func cmdScan(ifaceName string) {
 	for _, dev := range result.Devices {
 		database.UpsertScannedDevice(dev)
 	}
+	// Perangkat yang tidak muncul di scan ini sudah tidak ada di jaringan.
+	database.MarkOfflineBefore(scanStart)
 	database.LogScan(result.Total, result.Online)
 
 	fmt.Printf("✅ Scan completed in %s\n", result.Duration)
@@ -667,6 +670,7 @@ func cmdMonitor(ifaceName string) {
 			return
 		}
 
+		scanStart := time.Now()
 		result, err := sc.Scan(ctx)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -678,6 +682,7 @@ func cmdMonitor(ifaceName string) {
 		for _, dev := range result.Devices {
 			database.UpsertScannedDevice(dev)
 		}
+		database.MarkOfflineBefore(scanStart)
 
 		fmt.Printf("\n📡 %s — %d devices (%d online)\n",
 			time.Now().Format("15:04:05"), result.Total, result.Online)
