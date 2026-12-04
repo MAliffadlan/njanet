@@ -146,6 +146,11 @@ func (d *Database) UpsertDevice(dev *Device) (int64, error) {
 		ip = excluded.ip,
 		hostname = CASE WHEN excluded.hostname != '' THEN excluded.hostname ELSE hostname END,
 		vendor = CASE WHEN excluded.vendor != '' THEN excluded.vendor ELSE vendor END,
+		-- device_type ikut diperbarui: tebakan awal (sebelum nama diketahui)
+		-- sering "unknown", sedangkan label yang datang belakangan lebih akurat.
+		-- Nilai "unknown" tidak boleh menimpa tipe yang sudah benar.
+		device_type = CASE WHEN excluded.device_type != '' AND excluded.device_type != 'unknown'
+			THEN excluded.device_type ELSE device_type END,
 		last_seen = excluded.last_seen,
 		online = excluded.online,
 		signal = CASE WHEN excluded.signal > 0 THEN excluded.signal ELSE signal END,

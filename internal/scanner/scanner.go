@@ -506,6 +506,9 @@ func (s *Scanner) LookupVendor(mac string) string {
 	vendor = s.lookupOnline(oui)
 	if vendor != "" {
 		s.mu.Lock()
+		if s.ouiDB == nil {
+			s.ouiDB = make(map[string]string)
+		}
 		s.ouiDB[oui] = vendor
 		s.mu.Unlock()
 		return vendor
@@ -576,6 +579,15 @@ func (s *Scanner) PingScan(ctx context.Context, timeout time.Duration) ([]net.IP
 	return alive, nil
 }
 
+// ifaceName mengembalikan nama interface, atau "" kalau Scanner dibuat tanpa
+// New(). Scanner{} kosong masih dipakai di test, dan dulu ini panic.
+func (s *Scanner) ifaceName() string {
+	if s.iface == nil {
+		return ""
+	}
+	return s.iface.Name
+}
+
 // ARPScan discovers devices using ARP (via nmap or raw socket)
 func (s *Scanner) ARPScan(ctx context.Context) ([]*db.Device, error) {
 	var devices []*db.Device
@@ -609,7 +621,7 @@ func (s *Scanner) ARPScan(ctx context.Context) ([]*db.Device, error) {
 func (s *Scanner) arpScanWithTool(ctx context.Context, arpScanPath string) ([]*db.Device, error) {
 	cmd := exec.CommandContext(ctx, arpScanPath,
 		"--localnet",
-		"--interface", s.iface.Name,
+		"--interface", s.ifaceName(),
 	)
 
 	output, err := cmd.Output()
@@ -633,16 +645,23 @@ func (s *Scanner) arpScanWithTool(ctx context.Context, arpScanPath string) ([]*d
 				continue
 			}
 
-			hostname := ""
+			// Kolom ketiga arp-scan adalah NAMA VENDOR, bukan hostname. Dulu
+			// teks ini masuk ke Hostname, jadi device ber-MAC acak tampil
+			// bernama "Unknown: locally administered".
+			arpVendor := ""
 			if len(parts) >= 3 {
-				hostname = strings.Join(parts[2:], " ")
+				arpVendor = strings.Join(parts[2:], " ")
+			}
+
+			vendor := s.LookupVendor(mac)
+			if vendor == "Unknown" && plausibleVendor(arpVendor) {
+				vendor = arpVendor
 			}
 
 			dev := &db.Device{
 				IP:        ip,
 				MAC:       mac,
-				Hostname:  hostname,
-				Vendor:    s.LookupVendor(mac),
+				Vendor:    vendor,
 				Online:    true,
 				LastSeen:  time.Now(),
 				FirstSeen: time.Now(),
@@ -833,8 +852,11 @@ func (s *Scanner) readARPTable() []*db.Device {
 
 // EnrichDevice adds extra info to a device
 func (s *Scanner) EnrichDevice(ctx context.Context, dev *db.Device) {
+	// Catatan: mDNS sudah disapu borongan di Scan() dan menimpa hostname di
+	// sana. Query per-device di sini hanya untuk yang benar-benar kosong
+	// sesudahnya, jadi jalur mahal (NetBIOS, avahi-resolve) dibatasi.
 	if dev.Hostname == "" {
-		// 1. nmap -sL (reverse DNS)
+		// 1. reverse DNS
 		if names, err := net.LookupAddr(dev.IP); err == nil && len(names) > 0 {
 			dev.Hostname = strings.TrimSuffix(names[0], ".")
 		}
@@ -847,26 +869,67 @@ func (s *Scanner) EnrichDevice(ctx context.Context, dev *db.Device) {
 		}
 	}
 
-	if dev.Hostname == "" {
-		// 3. Try nmblookup (NetBIOS name, useful for Windows devices)
-		if hostname := s.netbiosLookup(dev.IP); hostname != "" {
-			dev.Hostname = hostname
-		}
-	}
-
-	if dev.Hostname == "" {
-		// 4. Try avahi-resolve (mDNS/Bonjour)
-		if hostname := s.mdnsLookup(dev.IP); hostname != "" {
-			dev.Hostname = hostname
-		}
-	}
-
 	// Port scan for open ports
 	ports := s.quickPortScan(ctx, dev.IP)
 	dev.OpenPorts = ports
 
 	// Detect wireless via OUI
 	dev.IsWireless = s.detectWireless(dev.MAC)
+}
+
+// applyMDNS menimpa hostname/tipe perangkat dari hasil sapuan mDNS.
+// Nama dari TXT (diisi pengguna) dipakai walau hostname lain sudah ada,
+// karena di jaringan dengan client isolation jalur lain hampir selalu kosong.
+func (s *Scanner) applyMDNS(dev *db.Device, mdns map[string]mdnsEntry) {
+	e, ok := mdns[dev.IP]
+	if !ok {
+		return
+	}
+	if e.Name != "" {
+		dev.Hostname = e.Name
+	}
+	if kind := serviceDeviceTypeOf(e.Service); kind != "" {
+		dev.DeviceType = kind
+	}
+}
+
+// labelDevices memastikan tidak ada perangkat tanpa label dan tidak ada
+// tipe kosong. Orang harus tetap tahu ini perangkat apa walau namanya gaib.
+func (s *Scanner) labelDevices(devs []*db.Device) {
+	for _, d := range devs {
+		s.labelDevicesOne(d)
+	}
+}
+
+func (s *Scanner) labelDevicesOne(d *db.Device) { // "unknown" diperlakukan sama seperti kosong: pemanggil awal belum punya
+	// Hostname bisa datang dari tool luar (arp-scan, nmblookup) dan isinya
+	// kadang catatan teknis, bukan nama device. Buang yang tidak masuk akal
+	// supaya jatuh ke unnamedLabel yang lebih jujur.
+	if d.Hostname != "" && !plausibleName(d.Hostname) {
+		d.Hostname = ""
+	}
+	// hostname, sedangkan di sini nama mDNS sudah terpasang dan justru jadi
+	// petunjuk terbaik.
+	if d.DeviceType == "" || d.DeviceType == "unknown" {
+		d.DeviceType = s.detectDeviceType(d)
+	}
+	if d.Hostname == "" {
+		d.Hostname = unnamedLabel(d.Vendor, d.DeviceType)
+	}
+	// Gateway jangan tampil "_gateway" tanpa tipe: dia router, bukan device
+	// misterius. Dikenali dari IP .1 dan dari label bawaannya.
+	if isGateway(d) {
+		if d.DeviceType == "" || d.DeviceType == "unknown" {
+			d.DeviceType = "router"
+		}
+		if d.Hostname == "" || d.Hostname == "_gateway" || strings.HasPrefix(d.Hostname, "tanpa-nama") {
+			d.Hostname = "gateway/router"
+		}
+	}
+}
+
+func isGateway(d *db.Device) bool {
+	return strings.HasSuffix(d.IP, ".1") || d.Hostname == "_gateway"
 }
 
 func (s *Scanner) quickPortScan(ctx context.Context, ip string) []int {
@@ -880,7 +943,9 @@ func (s *Scanner) quickPortScan(ctx context.Context, ip string) []int {
 		go func(p int) {
 			defer wg.Done()
 			addr := net.JoinHostPort(ip, fmt.Sprintf("%d", p))
-			conn, err := net.DialTimeout("tcp", addr, 500*time.Millisecond)
+			// 200ms cukup di LAN; 500ms membuat device yang mati memakan
+			// setengah detik penuh, dan itu dikalikan jumlah port.
+			conn, err := net.DialTimeout("tcp", addr, 200*time.Millisecond)
 			if err == nil {
 				conn.Close()
 				mu.Lock()
@@ -981,20 +1046,27 @@ func (s *Scanner) detectDeviceType(dev *db.Device) string {
 	mac := strings.ToUpper(dev.MAC)
 	hostname := strings.ToLower(dev.Hostname)
 
-	// By hostname patterns
-	if strings.Contains(hostname, "tv") || strings.Contains(hostname, "samsung") && !strings.Contains(hostname, "phone") {
-		return "tv"
-	}
+	// By hostname patterns. Urutan penting: pola spesifik dulu, "tv" belakangan
+	// supaya nama seperti "SmartTV-Living" tidak ketangkep aturan lain.
 	if strings.Contains(hostname, "printer") || strings.Contains(hostname, "print") {
 		return "printer"
 	}
-	if strings.Contains(hostname, "router") || strings.Contains(hostname, "ap") ||
-		strings.Contains(hostname, "wifi") {
+	if strings.Contains(hostname, "ipcam") || strings.Contains(hostname, "camera") ||
+		strings.Contains(hostname, "kamera") || strings.Contains(hostname, "cam-") {
+		return "camera"
+	}
+	if strings.Contains(hostname, "router") || strings.Contains(hostname, "wifi") ||
+		strings.Contains(hostname, "accesspoint") || strings.Contains(hostname, "-ap-") {
 		return "router"
 	}
-	if strings.Contains(hostname, "camera") || strings.Contains(hostname, "cam") ||
-		strings.Contains(hostname, "ipcam") {
-		return "camera"
+	if strings.Contains(hostname, "redmi") || strings.Contains(hostname, "poco") ||
+		strings.Contains(hostname, "galaxy") || strings.Contains(hostname, "iphone") ||
+		strings.Contains(hostname, "android") {
+		return "hp"
+	}
+	if strings.Contains(hostname, "tv") || strings.Contains(hostname, "bravia") ||
+		strings.Contains(hostname, "chromecast") {
+		return "tv"
 	}
 	if strings.Contains(hostname, "switch") || strings.Contains(hostname, "hub") {
 		return "switch"
@@ -1004,22 +1076,29 @@ func (s *Scanner) detectDeviceType(dev *db.Device) string {
 		return "iot"
 	}
 
-	// By vendor patterns
-	if strings.Contains(vendor, "apple") || strings.Contains(vendor, "iphone") ||
-		strings.Contains(vendor, "ipad") {
-		return "phone"
+	// By vendor patterns. Vendor saja tidak menentukan jenis (Samsung bikin HP
+	// dan TV), jadi hanya dipakai kalau hostname tidak memberi petunjuk.
+	if hasAny(vendor, "apple", "iphone", "ipad") {
+		if strings.Contains(hostname, "macbook") || strings.Contains(hostname, "imac") {
+			return "komputer"
+		}
+		return "hp"
 	}
-	if strings.Contains(vendor, "samsung") && strings.Contains(hostname, "phone") {
-		return "phone"
+	if hasAny(vendor, "xiaomi", "oppo", "vivo", "realme", "oneplus", "huawei", "infinix", "tecno") {
+		return "hp"
 	}
-	if strings.Contains(vendor, "samsung") {
-		return "phone"
-	}
-	if strings.Contains(vendor, "tp-link") || strings.Contains(vendor, "tplink") {
-		return "router"
+	if hasAny(vendor, "samsung", "google") {
+		return "hp"
 	}
 	if strings.Contains(vendor, "raspberry") {
 		return "server"
+	}
+	if hasAny(vendor, "fiberhome", "tp-link", "tplink", "zte", "huawei technologies", "mikrotik") {
+		return "router"
+	}
+	// Jetway/Intel/ASUS dan sejenisnya adalah papan PC, bukan HP.
+	if hasAny(vendor, "jetway", "intel", "asustek", "asustek computer", "micro-star", "gigabyte", "dell", "lenovo", "hp inc", "hewlett") {
+		return "komputer"
 	}
 
 	// By MAC OUI for specific types
@@ -1033,6 +1112,15 @@ func (s *Scanner) detectDeviceType(dev *db.Device) string {
 	return "unknown"
 }
 
+func hasAny(s string, subs ...string) bool {
+	for _, sub := range subs {
+		if strings.Contains(s, sub) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Scanner) tcpPing(ip net.IP, port int, timeout time.Duration) bool {
 	addr := net.JoinHostPort(ip.String(), fmt.Sprintf("%d", port))
 	conn, err := net.DialTimeout("tcp", addr, timeout)
@@ -1043,12 +1131,31 @@ func (s *Scanner) tcpPing(ip net.IP, port int, timeout time.Duration) bool {
 	return false
 }
 
+// icmpPing mengirim echo request. Ada tiga jalur karena hak akses berbeda:
+// raw socket (root), datagram udp4 (butuh net.ipv4.ping_group_range), dan
+// terakhir perintah ping yang biasanya sudah punya capability sendiri.
 func (s *Scanner) icmpPing(ip net.IP, timeout time.Duration) bool {
-	conn, err := icmp.ListenPacket("ip4:icmp", "0.0.0.0")
-	if err != nil {
-		return false
+	if conn, err := icmp.ListenPacket("ip4:icmp", "0.0.0.0"); err == nil {
+		defer conn.Close()
+		return icmpExchange(conn, ip, timeout)
 	}
-	defer conn.Close()
+	if conn, err := icmp.ListenPacket("udp4", "0.0.0.0"); err == nil {
+		defer conn.Close()
+		return icmpExchange(conn, ip, timeout)
+	}
+	return pingCommand(ip, timeout)
+}
+
+// pingCommand memakai /usr/bin/ping. Di banyak distrik ping_group_range
+// kosong (mis. "1 0"), jadi socket ICMP non-root selalu ditolak, sedangkan
+// ping sendiri punya setuid atau file capability.
+//
+// -W hanya menerima detik, jadi dipakai 1 detik untuk host yang tidak ada.
+func pingCommand(ip net.IP, timeout time.Duration) bool {
+	return exec.Command("ping", "-c", "1", "-W", "1", "-n", ip.String()).Run() == nil
+}
+
+func icmpExchange(conn *icmp.PacketConn, ip net.IP, timeout time.Duration) bool {
 
 	msg := icmp.Message{
 		Type: ipv4.ICMPTypeEcho,
@@ -1149,6 +1256,9 @@ func (s *Scanner) networkHosts() []net.IP {
 // (excluding our own IP), using real subnet arithmetic so any mask
 // (/24, /23, /16, ...) works — not just the last octet.
 func (s *Scanner) hostAddrs(limit int) []net.IP {
+	if s.subnet == nil {
+		return nil
+	}
 	base := s.subnet.IP.Mask(s.subnet.Mask).To4()
 	if base == nil {
 		return nil
@@ -1191,7 +1301,16 @@ func (s *Scanner) Scan(ctx context.Context) (*ScanResult, error) {
 	}
 	arpDevices = validARP
 
-	// 2. Enrich each device
+	// 2. Nama perangkat: satu sapuan mDNS untuk seluruh jaringan, sebelum
+	// enrich. Tanpa sudo, dan satu-satunya jalur yang menjawab di jaringan
+	// ber-client-isolation. Nama dipasang duluan supaya EnrichDevice tidak
+	// perlu menjalankan query per-device yang mahal.
+	mdns := s.mdnsSweep(ctx)
+	for _, d := range arpDevices {
+		s.applyMDNS(d, mdns)
+	}
+
+	// 3. Enrich each device
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 10)
 	for _, dev := range arpDevices {
@@ -1240,20 +1359,48 @@ func (s *Scanner) Scan(ctx context.Context) (*ScanResult, error) {
 	}
 
 	extraDevices := s.readARPTable()
+	var extraWg sync.WaitGroup
+	var extraMu sync.Mutex
 	for _, dev := range extraDevices {
-		if !knownMACs[dev.MAC] && !isMulticastMAC(dev.MAC) {
-			s.EnrichDevice(ctx, dev)
-			allDevices = append(allDevices, dev)
-			knownMACs[dev.MAC] = true
-			onlineCount++
+		if knownMACs[dev.MAC] || isMulticastMAC(dev.MAC) {
+			continue
 		}
+		knownMACs[dev.MAC] = true
+		onlineCount++
+		extraWg.Add(1)
+		// Paralel seperti langkah 3: serial membuat setiap device di tabel ARP
+		// menambah satu putaran penuh port scan.
+		go func(d *db.Device) {
+			defer extraWg.Done()
+			s.applyMDNS(d, mdns)
+			s.EnrichDevice(ctx, d)
+			extraMu.Lock()
+			allDevices = append(allDevices, d)
+			extraMu.Unlock()
+		}(dev)
+	}
+	extraWg.Wait()
+
+	// 5. Label akhir: nama mDNS sudah terpasang di langkah 2, di sini tinggal
+	// menurunkan tipe dan mengisi label untuk yang masih kosong. Nama seperti
+	// "Redmi Note 9" ikut menentukan tipe walau MAC-nya acak tanpa OUI.
+	for _, d := range allDevices {
+		s.labelDevicesOne(d)
 	}
 
-	// 5. Verify online status with concurrent ping
+	// 6. Verify online status with concurrent ping
 	var pingWg sync.WaitGroup
-	pingSem := make(chan struct{}, 20)
+	// Ping jalan paralel: tiap host mati memakan ~1 detik penuh dari `ping -W 1`,
+	// jadi antrean sempit membuat scan lambat hanya karena ada host mati.
+	pingSem := make(chan struct{}, 64)
 	for _, dev := range allDevices {
 		if dev.MAC == myDev.MAC {
+			continue
+		}
+		// Perangkat yang menjawab mDNS jelas hidup. Ping saja tidak cukup:
+		// banyak HP memblokir ICMP, dan menandainya mati menyesatkan.
+		if e, ok := mdns[dev.IP]; ok && e.Resolved {
+			dev.Online = true
 			continue
 		}
 		pingWg.Add(1)
