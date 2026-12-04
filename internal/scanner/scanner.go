@@ -543,42 +543,6 @@ func (s *Scanner) lookupOnline(oui string) string {
 	return ""
 }
 
-// PingScan sends ICMP echo requests to all hosts in subnet
-func (s *Scanner) PingScan(ctx context.Context, timeout time.Duration) ([]net.IP, error) {
-	ips := s.networkHosts()
-	var alive []net.IP
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, 50) // limit concurrency
-
-	for _, ip := range ips {
-		if ip.Equal(s.myIP) {
-			continue
-		}
-
-		wg.Add(1)
-		sem <- struct{}{}
-		go func(ip net.IP) {
-			defer wg.Done()
-			defer func() { <-sem }()
-
-			// Fast check: try TCP connection to common ports
-			if s.tcpPing(ip, 80, 200*time.Millisecond) ||
-				s.tcpPing(ip, 443, 200*time.Millisecond) ||
-				s.tcpPing(ip, 22, 200*time.Millisecond) ||
-				s.tcpPing(ip, 8080, 200*time.Millisecond) ||
-				s.icmpPing(ip, 500*time.Millisecond) {
-				mu.Lock()
-				alive = append(alive, ip)
-				mu.Unlock()
-			}
-		}(ip)
-	}
-
-	wg.Wait()
-	return alive, nil
-}
-
 // ifaceName mengembalikan nama interface, atau "" kalau Scanner dibuat tanpa
 // New(). Scanner{} kosong masih dipakai di test, dan dulu ini panic.
 func (s *Scanner) ifaceName() string {
@@ -610,11 +574,9 @@ func (s *Scanner) ARPScan(ctx context.Context) ([]*db.Device, error) {
 
 	s.pingSweep()
 
-	devices, _ = s.rawARPScan(ctx)
-	if len(devices) > 1 {
-		return devices, nil
-	}
-
+	// pingSweep sudah membangunkan tabel ARP, jadi cukup dibaca: perangkat
+	// hidup di L2 selalu menjawab ARP. PingScan TCP yang dulu dipanggil di
+	// sini memakan ~9 detik untuk daftar host yang sama.
 	return s.readARPTable(), nil
 }
 
@@ -769,43 +731,6 @@ func (s *Scanner) pingSweep() {
 	}
 	// Wait for all to complete (with ~5s max for /24)
 	wg.Wait()
-}
-
-func (s *Scanner) rawARPScan(ctx context.Context) ([]*db.Device, error) {
-	// Use ARP table + ping combination
-	devices := s.readARPTable()
-
-	// Ping all hosts to discover new ones
-	alive, err := s.PingScan(ctx, 2*time.Second)
-	if err == nil {
-		for _, ip := range alive {
-			found := false
-			for _, d := range devices {
-				if d.IP == ip.String() {
-					found = true
-					break
-				}
-			}
-			if !found {
-				mac := s.resolveMAC(ip)
-				if mac == "" || !s.isValidMAC(mac) {
-					continue
-				}
-				dev := &db.Device{
-					IP:        ip.String(),
-					MAC:       mac,
-					Vendor:    s.LookupVendor(mac),
-					Online:    true,
-					LastSeen:  time.Now(),
-					FirstSeen: time.Now(),
-				}
-				dev.DeviceType = s.detectDeviceType(dev)
-				devices = append(devices, dev)
-			}
-		}
-	}
-
-	return devices, nil
 }
 
 func (s *Scanner) readARPTable() []*db.Device {
