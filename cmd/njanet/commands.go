@@ -40,7 +40,7 @@ func cmdScan(ifaceName string) {
 	}
 
 	for _, dev := range result.Devices {
-		database.UpsertDevice(dev)
+		database.UpsertScannedDevice(dev)
 	}
 	database.LogScan(result.Total, result.Online)
 
@@ -676,7 +676,7 @@ func cmdMonitor(ifaceName string) {
 		}
 
 		for _, dev := range result.Devices {
-			database.UpsertDevice(dev)
+			database.UpsertScannedDevice(dev)
 		}
 
 		fmt.Printf("\n📡 %s — %d devices (%d online)\n",

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -165,7 +166,75 @@ func (d *Database) UpsertDevice(dev *Device) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("upsert device: %w", err)
 	}
+	d.pruneLocalMACCopies(dev.IP, dev.MAC)
 	return id, nil
+}
+
+// UpsertScannedDevice dipakai khusus oleh hasil scan. Bedanya dengan
+// UpsertDevice: MAC acak tidak diperlakukan sebagai identitas bila IP itu
+// sudah punya baris ber-MAC asli — HP mengganti MAC tiap konek, jadi tanpa
+// ini satu perangkat menumpuk jadi banyak baris.
+//
+// Jalur blokir target tetap memakai UpsertDevice supaya MAC live dari ARP
+// tidak pernah ditimpa: aturan firewall harus menunjuk MAC yang benar-benar
+// terlihat di jaringan.
+func (d *Database) UpsertScannedDevice(dev *Device) (int64, error) {
+	if isLocalMAC(dev.MAC) {
+		if stable := d.stableMACForIP(dev.IP); stable != "" {
+			merged := *dev
+			merged.MAC = stable
+			return d.UpsertDevice(&merged)
+		}
+	}
+	return d.UpsertDevice(dev)
+}
+
+// stableMACForIP mengembalikan MAC asli (bukan acak) yang sudah tercatat
+// untuk IP ini, atau "" kalau belum ada.
+func (d *Database) stableMACForIP(ip string) string {
+	rows, err := d.Query(`SELECT mac FROM devices WHERE ip = ?`, ip)
+	if err != nil {
+		return ""
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var mac string
+		if rows.Scan(&mac) == nil && !isLocalMAC(mac) {
+			return mac
+		}
+	}
+	return ""
+}
+
+// isLocalMAC menandai MAC yang diacak sendiri oleh perangkat: bit 0x02 pada
+// oktet pertama. Vendor asli selalu punya bit itu nol.
+func isLocalMAC(mac string) bool {
+	if len(mac) < 2 {
+		return false
+	}
+	b, err := strconv.ParseUint(mac[:2], 16, 8)
+	return err == nil && b&0x02 != 0
+}
+
+// pruneLocalMACCopies menghapus baris lain untuk IP yang sama yang MAC-nya
+// acak. HP modern mengganti MAC tiap konek, jadi tanpa ini satu perangkat
+// menumpuk jadi banyak baris di daftar. MAC asli tidak pernah dihapus.
+func (d *Database) pruneLocalMACCopies(ip, keepMAC string) {
+	rows, err := d.Query(`SELECT mac FROM devices WHERE ip = ? AND mac != ? COLLATE NOCASE`, ip, keepMAC)
+	if err != nil {
+		return
+	}
+	var stale []string
+	for rows.Next() {
+		var mac string
+		if rows.Scan(&mac) == nil && isLocalMAC(mac) {
+			stale = append(stale, mac)
+		}
+	}
+	rows.Close()
+	for _, mac := range stale {
+		d.Exec(`DELETE FROM devices WHERE mac = ?`, mac)
+	}
 }
 
 func (d *Database) GetAllDevices() ([]*Device, error) {
