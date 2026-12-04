@@ -901,7 +901,7 @@ func cmdRouter(ifaceName string) {
 	client := &http.Client{Timeout: 3 * time.Second}
 
 	for _, port := range ports {
-		addr := fmt.Sprintf("%s:%d", gateway, port)
+		addr := net.JoinHostPort(gateway, strconv.Itoa(port))
 		conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
 		if err != nil {
 			continue

@@ -1,10 +1,10 @@
 module github.com/mectov/njanet
 
-go 1.22.5
+go 1.26.0
 
 require (
-	github.com/mattn/go-sqlite3 v1.14.22
-	golang.org/x/net v0.25.0
+	github.com/mattn/go-sqlite3 v1.14.53
+	golang.org/x/net v0.63.0
 )
 
-require golang.org/x/sys v0.20.0 // indirect
+require golang.org/x/sys v0.50.0 // indirect
