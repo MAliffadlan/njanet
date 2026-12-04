@@ -145,7 +145,11 @@ func (d *Database) UpsertDevice(dev *Device) (int64, error) {
 	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(mac) DO UPDATE SET
 		ip = excluded.ip,
-		hostname = CASE WHEN excluded.hostname != '' THEN excluded.hostname ELSE hostname END,
+		-- Nama sintetis "tanpa-nama ..." berarti scan tidak menemukan nama,
+		-- bukan bahwa perangkat berganti nama. Jangan timpa nama yang sudah
+		-- diketahui hanya karena HP-nya sedang diam (mDNS bisu).
+		hostname = CASE WHEN excluded.hostname != '' AND excluded.hostname NOT LIKE 'tanpa-nama%'
+			THEN excluded.hostname ELSE hostname END,
 		vendor = CASE WHEN excluded.vendor != '' THEN excluded.vendor ELSE vendor END,
 		-- device_type ikut diperbarui: tebakan awal (sebelum nama diketahui)
 		-- sering "unknown", sedangkan label yang datang belakangan lebih akurat.
