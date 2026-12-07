@@ -148,9 +148,22 @@ func (d *Database) UpsertDevice(dev *Device) (int64, error) {
 		-- Nama sintetis "tanpa-nama ..." berarti scan tidak menemukan nama,
 		-- bukan bahwa perangkat berganti nama. Jangan timpa nama yang sudah
 		-- diketahui hanya karena HP-nya sedang diam (mDNS bisu).
-		hostname = CASE WHEN excluded.hostname != '' AND excluded.hostname NOT LIKE 'tanpa-nama%'
-			THEN excluded.hostname ELSE hostname END,
-		vendor = CASE WHEN excluded.vendor != '' THEN excluded.vendor ELSE vendor END,
+		--
+		-- Tapi catatan tool luar ("(Unknown)", "(Unknown: locally
+		-- administered)") bukan nama yang perlu dipertahankan: kalau yang
+		-- tersimpan memang sampah atau label sintetis, label bersih yang baru
+		-- justru memperbaiki baris itu.
+		hostname = CASE
+			WHEN excluded.hostname != '' AND excluded.hostname NOT LIKE 'tanpa-nama%'
+				THEN excluded.hostname
+			WHEN hostname IS NULL OR hostname = '' OR hostname LIKE 'tanpa-nama%' OR hostname LIKE '(%'
+				THEN excluded.hostname
+			ELSE hostname END,
+		-- Pabrikan sampah tidak boleh menang atas pabrikan asli, tapi baris
+		-- yang isinya sampah harus boleh diperbaiki.
+		vendor = CASE WHEN excluded.vendor != '' AND excluded.vendor NOT LIKE '(%'
+				THEN excluded.vendor
+			WHEN vendor LIKE '(%' THEN excluded.vendor ELSE vendor END,
 		-- device_type ikut diperbarui: tebakan awal (sebelum nama diketahui)
 		-- sering "unknown", sedangkan label yang datang belakangan lebih akurat.
 		-- Nilai "unknown" tidak boleh menimpa tipe yang sudah benar.
