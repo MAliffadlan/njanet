@@ -1,6 +1,9 @@
 package controller
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -158,11 +161,15 @@ func (c *Controller) ensureQdisc() error {
 	}
 	root := rootQdiscLine(out)
 	if strings.Contains(root, "qdisc htb "+htbHandle) {
-		// We are the sole owner (CLI-wide lock): clear stale classes/filters
-		// left by a previous session before reusing the handle.
-		if err := c.runTC("qdisc", "del", "dev", c.iface, "root"); err != nil {
+		// Qdisc ini sudah ada, mungkin dipasang perintah njanet sebelumnya
+		// untuk perangkat lain. Jangan dihapus/di-replace: itu mematikan
+		// throttle yang masih aktif. Sisa sesi yang mati dibersihkan lewat
+		// 'njanet reset', bukan di sini.
+		if err := c.ensureDefaultClass(); err != nil {
 			return err
 		}
+		c.qdiscReady = true
+		return nil
 	} else if hasCustomQdisc(root) {
 		return fmt.Errorf("refusing to replace an existing custom qdisc on %s; remove it manually first", c.iface)
 	}
@@ -171,6 +178,16 @@ func (c *Controller) ensureQdisc() error {
 		"root", "handle", htbHandle, "htb", "default", "10"); err != nil {
 		return err
 	}
+	if err := c.ensureDefaultClass(); err != nil {
+		return err
+	}
+	c.qdiscReady = true
+	return nil
+}
+
+// ensureDefaultClass memastikan class default (traffic yang tidak dibatasi)
+// ada. Aman dipanggil berulang: 'add' gagal lalu 'change' yang menang.
+func (c *Controller) ensureDefaultClass() error {
 	if err := c.runTC("class", "add", "dev", c.iface,
 		"parent", htbHandle, "classid", defaultClass,
 		"htb", "rate", defaultRate); err != nil {
@@ -180,7 +197,6 @@ func (c *Controller) ensureQdisc() error {
 			return errors.Join(err, err2)
 		}
 	}
-	c.qdiscReady = true
 	return nil
 }
 
@@ -238,6 +254,16 @@ func (c *Controller) ThrottleDevice(dev *db.Device, speedKbps int) error {
 	defer c.mu.Unlock()
 
 	rule, hadRule := c.activeDevices[dev.MAC]
+	if !hadRule {
+		// Proses baru tidak punya memori perintah sebelumnya: class ID
+		// diambil dari state di disk supaya throttle/unthrottle lintas
+		// perintah menunjuk class yang sama.
+		if st := c.loadThrottleState(dev.IP); st != nil {
+			rule = &DeviceRule{MAC: dev.MAC, IP: st.IP, ClassID: st.ClassID, SpeedLimit: st.Speed}
+			c.activeDevices[dev.MAC] = rule
+			hadRule = true
+		}
+	}
 	if speedKbps <= 0 {
 		target := dev.IP
 		if hadRule && rule.IP != "" {
@@ -324,6 +350,7 @@ func (c *Controller) ThrottleDevice(dev *db.Device, speedKbps int) error {
 	}
 
 	rule.SpeedLimit = speedKbps
+	c.saveThrottleState(dev.IP, classID, speedKbps)
 	return nil
 }
 
@@ -346,11 +373,21 @@ func (c *Controller) hasActiveThrottleRules() bool {
 			return true
 		}
 	}
-	return false
+	// Perangkat yang di-throttle perintah sebelumnya hanya terlihat
+	// lewat state di disk.
+	return len(c.throttleStates()) > 0
 }
 
 func (c *Controller) removeThrottle(dev *db.Device) error {
 	rule, ok := c.activeDevices[dev.MAC]
+	if !ok {
+		// Perintah `njanet t IP 0` sering jalan di proses baru: class ID
+		// dibaca dari state di disk, bukan dari memori.
+		if st := c.loadThrottleState(dev.IP); st != nil {
+			rule = &DeviceRule{MAC: dev.MAC, IP: st.IP, ClassID: st.ClassID, SpeedLimit: st.Speed}
+			ok = true
+		}
+	}
 	if !ok || rule.ClassID == 0 {
 		return nil
 	}
@@ -367,6 +404,7 @@ func (c *Controller) removeThrottle(dev *db.Device) error {
 	}
 	rule.SpeedLimit = 0
 	rule.ClassID = 0
+	c.clearThrottleState(ip)
 	return nil
 }
 
@@ -697,10 +735,86 @@ func (c *Controller) nextClassID() int {
 			used[r.ClassID] = true
 		}
 	}
+	// Class yang dipasang perintah sebelumnya masih hidup di qdisc; kalau
+	// tidak dihitung, perangkat kedua menimpa rate perangkat pertama.
+	for _, st := range c.throttleStates() {
+		if st.ClassID > 0 {
+			used[st.ClassID] = true
+		}
+	}
 	for id := 11; id < 100; id++ {
 		if !used[id] {
 			return id
 		}
 	}
 	return 99
+}
+
+// throttleState mengingat class ID antar proses. Setiap perintah njanet
+// dijalankan sebagai proses baru, jadi memori saja tidak cukup untuk
+// melepas atau menambah throttle tanpa menimpa perangkat lain.
+type throttleState struct {
+	IP      string `json:"ip"`
+	ClassID int    `json:"class_id"`
+	Speed   int    `json:"speed"`
+}
+
+func (c *Controller) throttleStatePath(ip string) string {
+	sum := sha256.Sum256([]byte(c.iface + "|" + ip))
+	return filepath.Join(c.stateDir, "throttle-"+hex.EncodeToString(sum[:8])+".json")
+}
+
+func (c *Controller) saveThrottleState(ip string, classID, speed int) {
+	if c.stateDir == "" || classID == 0 {
+		return
+	}
+	if err := os.MkdirAll(c.stateDir, 0o700); err != nil {
+		return
+	}
+	data, err := json.Marshal(throttleState{IP: ip, ClassID: classID, Speed: speed})
+	if err != nil {
+		return
+	}
+	_ = os.WriteFile(c.throttleStatePath(ip), data, 0o600)
+}
+
+func (c *Controller) loadThrottleState(ip string) *throttleState {
+	if c.stateDir == "" {
+		return nil
+	}
+	data, err := os.ReadFile(c.throttleStatePath(ip))
+	if err != nil {
+		return nil
+	}
+	var st throttleState
+	if json.Unmarshal(data, &st) != nil || st.ClassID == 0 {
+		return nil
+	}
+	return &st
+}
+
+func (c *Controller) clearThrottleState(ip string) {
+	if c.stateDir == "" {
+		return
+	}
+	_ = os.Remove(c.throttleStatePath(ip))
+}
+
+func (c *Controller) throttleStates() []throttleState {
+	if c.stateDir == "" {
+		return nil
+	}
+	paths, _ := filepath.Glob(filepath.Join(c.stateDir, "throttle-*.json"))
+	out := make([]throttleState, 0, len(paths))
+	for _, p := range paths {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var st throttleState
+		if json.Unmarshal(data, &st) == nil && st.ClassID != 0 {
+			out = append(out, st)
+		}
+	}
+	return out
 }
