@@ -623,7 +623,6 @@ func cmdSchedRun(ifaceName string) {
 
 	tick := func() {
 		now := time.Now()
-		nowMin := now.Hour()*60 + now.Minute()
 		myIP, gwIP := getMyIP(ifaceName), getGatewayIP()
 		schedules, err := database.GetSchedules()
 		if err != nil {
@@ -633,7 +632,7 @@ func cmdSchedRun(ifaceName string) {
 
 		candidates := make([]desiredSched, 0, len(schedules))
 		for _, sc := range schedules {
-			want := dayMatches(sc.Days, now) && inWindow(sc.StartMin, sc.EndMin, nowMin)
+			want := scheduleWants(sc, now)
 
 			resolved := resolveIPByMAC(sc.MAC)
 			if resolved != "" && resolved != sc.IP {
@@ -868,6 +867,20 @@ func dayMatches(days string, now time.Time) bool {
 		}
 	}
 	return false
+}
+
+// scheduleWants melaporkan apakah jadwal aktif saat ini. Window yang lewat
+// tengah malam (22:00-06:00) masih milik hari mulainya, jadi jam 02:00 Selasa
+// harus cocok dengan jadwal hari Senin.
+func scheduleWants(sc *db.Schedule, now time.Time) bool {
+	nowMin := now.Hour()*60 + now.Minute()
+	if !inWindow(sc.StartMin, sc.EndMin, nowMin) {
+		return false
+	}
+	if sc.StartMin > sc.EndMin && nowMin < sc.EndMin {
+		return dayMatches(sc.Days, now.AddDate(0, 0, -1))
+	}
+	return dayMatches(sc.Days, now)
 }
 
 // inWindow reports whether nowMin (minutes since midnight) falls in

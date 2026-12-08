@@ -684,6 +684,9 @@ func (c *Controller) Reset() error {
 		c.cleanupFirewall(),
 		c.stopAllSpoofs(),
 	}
+	// State throttle di disk ikut dibuang; kalau tidak, reset tampak selesai
+	// padahal nextClassID masih menganggap class lama terpakai.
+	c.clearAllThrottleStates()
 	c.activeDevices = make(map[string]*DeviceRule)
 	return errors.Join(errs...)
 }
@@ -798,6 +801,16 @@ func (c *Controller) clearThrottleState(ip string) {
 		return
 	}
 	_ = os.Remove(c.throttleStatePath(ip))
+}
+
+func (c *Controller) clearAllThrottleStates() {
+	if c.stateDir == "" {
+		return
+	}
+	paths, _ := filepath.Glob(filepath.Join(c.stateDir, "throttle-*.json"))
+	for _, p := range paths {
+		_ = os.Remove(p)
+	}
 }
 
 func (c *Controller) throttleStates() []throttleState {

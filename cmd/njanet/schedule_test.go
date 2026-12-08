@@ -3,7 +3,28 @@ package main
 import (
 	"testing"
 	"time"
+
+	"github.com/mectov/njanet/internal/db"
 )
+
+func TestScheduleWantsOvernightBelongsToStartDay(t *testing.T) {
+	sc := &db.Schedule{StartMin: 22 * 60, EndMin: 6 * 60, Days: "mon"}
+	at := func(day, hour int) time.Time {
+		return time.Date(2026, 12, day, hour, 0, 0, 0, time.Local) // 7 Des 2026 = Senin
+	}
+	if !scheduleWants(sc, at(7, 23)) {
+		t.Fatal("Senin 23:00 harus aktif")
+	}
+	if !scheduleWants(sc, at(8, 2)) {
+		t.Fatal("Selasa 02:00 masih lanjutan window Senin, harus aktif")
+	}
+	if scheduleWants(sc, at(9, 2)) {
+		t.Fatal("Rabu 02:00 milik window Selasa, tidak boleh aktif untuk jadwal Senin")
+	}
+	if scheduleWants(sc, at(8, 7)) {
+		t.Fatal("Selasa 07:00 di luar window")
+	}
+}
 
 func TestParseWindowValid(t *testing.T) {
 	cases := []struct {
