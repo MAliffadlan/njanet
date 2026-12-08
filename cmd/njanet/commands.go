@@ -93,9 +93,9 @@ func cmdList(ifaceName string) {
 		return
 	}
 
-	fmt.Printf("%-3s %-16s %-18s %-20s %-15s %s\n",
-		"#", "IP", "MAC", "Hostname", "Type", "Speed")
-	fmt.Println(strings.Repeat("-", 90))
+	fmt.Printf("%-3s %-16s %-18s %-20s %-15s %-9s %s\n",
+		"#", "IP", "MAC", "Hostname", "Type", "State", "Speed")
+	fmt.Println(strings.Repeat("-", 99))
 
 	for i, dev := range devices {
 		status := ""
@@ -106,6 +106,12 @@ func cmdList(ifaceName string) {
 		} else {
 			status = "⚡ FULL"
 		}
+		// Baris lama tetap disimpan, jadi tanpa penanda ini perangkat yang
+		// sudah lama hilang terlihat sama hidupnya dengan yang baru dipindai.
+		state := "⚪ offline"
+		if dev.Online {
+			state = "🟢 online"
+		}
 		hostname := dev.Nickname
 		if hostname == "" {
 			hostname = dev.Hostname
@@ -113,9 +119,9 @@ func cmdList(ifaceName string) {
 		if hostname == "" {
 			hostname = "-"
 		}
-		fmt.Printf("%-3d %-16s %-18s %-20s %-15s %s\n",
+		fmt.Printf("%-3d %-16s %-18s %-20s %-15s %-9s %s\n",
 			i+1, dev.IP, dev.MAC, truncate(hostname, 20),
-			truncate(dev.DeviceType, 15), status)
+			truncate(dev.DeviceType, 15), state, status)
 	}
 	fmt.Printf("\n%d devices total\n", len(devices))
 }
