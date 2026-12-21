@@ -687,10 +687,8 @@ func cmdMonitor(ifaceName string) {
 
 		fmt.Printf("\n📡 %s — %d devices (%d online)\n",
 			time.Now().Format("15:04:05"), result.Total, result.Online)
-		fmt.Println(strings.Repeat("─", 70))
-		fmt.Printf("%-18s %-20s %-12s %s\n", "IP", "Hostname", "Vendor", "Status")
-		fmt.Println(strings.Repeat("─", 70))
 
+		rows := make([][]string, 0, len(result.Devices))
 		for _, dev := range result.Devices {
 			hostname := dev.Nickname
 			if hostname == "" {
@@ -703,9 +701,9 @@ func cmdMonitor(ifaceName string) {
 			if !dev.Online {
 				status = "off"
 			}
-			fmt.Printf("%-18s %-20s %-12s %s\n",
-				dev.IP, truncate(hostname, 18), truncate(dev.Vendor, 10), status)
+			rows = append(rows, []string{dev.IP, hostname, dev.Vendor, status})
 		}
+		fmt.Print(formatTable([]string{"IP", "Hostname", "Vendor", "Status"}, rows))
 
 		select {
 		case <-ctx.Done():
@@ -791,7 +789,7 @@ func printTopCount(title string, counts map[string]int, n int) {
 		if i >= n {
 			break
 		}
-		fmt.Printf("  %-15s %d\n", truncate(e.name, 15), e.count)
+		fmt.Printf("  %-15s %d\n", e.name, e.count)
 	}
 }
 

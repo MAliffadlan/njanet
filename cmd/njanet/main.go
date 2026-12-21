@@ -84,8 +84,8 @@ PINDAI & PANTAU
 
 BATASI & BLOKIR (*)
   t, throttle IP KBPS [-w]  Batasi kecepatan (KBPS 0 = normal lagi)
-  b, block IP               Putuskan koneksi perangkat
-  ub, unblock IP            Pulihkan koneksi perangkat
+  b, block IP|MAC           Putuskan koneksi perangkat
+  ub, unblock IP|MAC        Pulihkan koneksi perangkat
   h, hog KBPS               Batasi SEMUA perangkat kecuali laptop ini
   d, defend                 Jaga jaringan dari serangan ARP spoof
   rs, reset                 Hapus semua aturan NjaNet

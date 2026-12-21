@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestFormatTableKeepsFullCells(t *testing.T) {
@@ -20,5 +21,15 @@ func TestFormatTableKeepsFullCells(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in:\n%s", want, out)
 		}
+	}
+}
+
+func TestTruncateKeepsValidUTF8(t *testing.T) {
+	got := truncate("ééééé", 4)
+	if got != "é..." {
+		t.Fatalf("got %q, want %q", got, "é...")
+	}
+	if !utf8.ValidString(got) {
+		t.Fatalf("invalid UTF-8: %q", got)
 	}
 }
