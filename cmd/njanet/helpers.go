@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/mectov/njanet/internal/db"
@@ -198,6 +199,38 @@ func guardSelfTarget(candidates []string, ifaceName string) bool {
 
 func parseInt(s string) (int, error) {
 	return strconv.Atoi(s)
+}
+
+// runThrottleWatchdog periodically checks that the throttle is still live and
+// re-applies it when it is not. It warns once after 3 consecutive failures and
+// then every 10 more, so a dead interface does not spam the terminal. Returns
+// when stop is closed.
+func runThrottleWatchdog(every time.Duration, stop <-chan struct{}, alive func() bool, reapply func() error, warn func(string)) {
+	if every <= 0 {
+		every = 5 * time.Second
+	}
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	fails := 0
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+			if alive() {
+				fails = 0
+				continue
+			}
+			if err := reapply(); err != nil {
+				fails++
+				if fails == 3 || (fails > 3 && (fails-3)%10 == 0) {
+					warn(fmt.Sprintf("⚠️  Throttle tidak aktif dan gagal dipulihkan (%d kali): %v", fails, err))
+				}
+				continue
+			}
+			fails = 0
+		}
+	}
 }
 
 func truncate(s string, n int) string {

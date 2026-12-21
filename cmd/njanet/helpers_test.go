@@ -1,10 +1,58 @@
 package main
 
 import (
+	"errors"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
+
+func TestRunThrottleWatchdogReappliesAndWarns(t *testing.T) {
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	var mu sync.Mutex
+	reapplies, warns := 0, 0
+	go func() {
+		defer close(done)
+		runThrottleWatchdog(time.Millisecond, stop,
+			func() bool { return false },
+			func() error {
+				mu.Lock()
+				reapplies++
+				mu.Unlock()
+				return errors.New("tc gagal")
+			},
+			func(msg string) {
+				mu.Lock()
+				warns++
+				mu.Unlock()
+			},
+		)
+	}()
+	deadline := time.After(2 * time.Second)
+	for {
+		mu.Lock()
+		w := warns
+		mu.Unlock()
+		if w > 0 {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("watchdog never warned after repeated failures")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	close(stop)
+	<-done
+	mu.Lock()
+	defer mu.Unlock()
+	if reapplies < 3 {
+		t.Fatalf("reapplies = %d, want >= 3", reapplies)
+	}
+}
 
 func TestFormatTableKeepsFullCells(t *testing.T) {
 	out := formatTable(

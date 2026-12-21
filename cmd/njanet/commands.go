@@ -471,6 +471,29 @@ func cmdThrottle(ifaceName string) {
 	fmt.Println("⏳ Press Ctrl+C to stop")
 	fmt.Println()
 
+	// Watchdog: interface flapping can kill the spoof/RA helpers or wipe the tc
+	// rules while this command keeps running. Re-apply from the rule's current
+	// IP so it never fights --watch, which may have moved the target.
+	var dogWG sync.WaitGroup
+	stopDog := make(chan struct{})
+	dogWG.Add(1)
+	go func() {
+		defer dogWG.Done()
+		currentIP := func() string {
+			if ip := ctrl.ActiveThrottleIP(dev.MAC); ip != "" {
+				return ip
+			}
+			return dev.IP
+		}
+		runThrottleWatchdog(5*time.Second, stopDog,
+			func() bool { return ctrl.ThrottleAlive(currentIP()) },
+			func() error {
+				return ctrl.ThrottleDevice(&db.Device{MAC: dev.MAC, IP: currentIP()}, speed)
+			},
+			func(msg string) { fmt.Fprintln(os.Stderr, msg) },
+		)
+	}()
+
 	var watchWG sync.WaitGroup
 	stopWatch := make(chan struct{})
 	if watchMode && dev.MAC != "00:00:00:00:00:00" {
@@ -515,6 +538,10 @@ func cmdThrottle(ifaceName string) {
 	<-sig
 
 	fmt.Println("\n🔄 Restoring network...")
+	close(stopDog)
+	// Watchdog must finish before cleanup, otherwise it can re-add the throttle
+	// after we removed it.
+	dogWG.Wait()
 	if watchMode && dev.MAC != "00:00:00:00:00:00" {
 		close(stopWatch)
 	}
