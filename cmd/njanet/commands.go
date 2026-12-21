@@ -51,10 +51,7 @@ func cmdScan(ifaceName string) {
 	fmt.Printf("   Devices found: %d (%d online)\n", result.Total, result.Online)
 	fmt.Println()
 
-	fmt.Printf("%-16s %-18s %-20s %-12s %s\n",
-		"IP", "MAC", "Hostname", "Vendor", "Status")
-	fmt.Println(strings.Repeat("-", 80))
-
+	rows := make([][]string, 0, len(result.Devices))
 	for _, dev := range result.Devices {
 		status := "🟢"
 		if !dev.Online {
@@ -71,9 +68,9 @@ func cmdScan(ifaceName string) {
 		if vendor == "" {
 			vendor = "-"
 		}
-		fmt.Printf("%-16s %-18s %-20s %-12s %s\n",
-			dev.IP, dev.MAC, truncate(hostname, 20), truncate(vendor, 12), status)
+		rows = append(rows, []string{dev.IP, dev.MAC, hostname, vendor, status})
 	}
+	fmt.Print(formatTable([]string{"IP", "MAC", "Hostname", "Vendor", "Status"}, rows))
 }
 
 // --- List ---
@@ -93,10 +90,7 @@ func cmdList(ifaceName string) {
 		return
 	}
 
-	fmt.Printf("%-3s %-16s %-18s %-20s %-15s %-9s %s\n",
-		"#", "IP", "MAC", "Hostname", "Type", "State", "Speed")
-	fmt.Println(strings.Repeat("-", 99))
-
+	rows := make([][]string, 0, len(devices))
 	for i, dev := range devices {
 		status := ""
 		if dev.Blocked {
@@ -119,10 +113,11 @@ func cmdList(ifaceName string) {
 		if hostname == "" {
 			hostname = "-"
 		}
-		fmt.Printf("%-3d %-16s %-18s %-20s %-15s %-9s %s\n",
-			i+1, dev.IP, dev.MAC, truncate(hostname, 20),
-			truncate(dev.DeviceType, 15), state, status)
+		rows = append(rows, []string{
+			strconv.Itoa(i + 1), dev.IP, dev.MAC, hostname, dev.DeviceType, state, status,
+		})
 	}
+	fmt.Print(formatTable([]string{"#", "IP", "MAC", "Hostname", "Type", "State", "Speed"}, rows))
 	fmt.Printf("\n%d devices total\n", len(devices))
 }
 
