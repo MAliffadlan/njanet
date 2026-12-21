@@ -152,9 +152,8 @@ func (c *Controller) ensureQdisc() error {
 	if c.tcPath == "" {
 		return fmt.Errorf("tc not installed (iproute2 is required for throttle)")
 	}
-	if c.qdiscReady {
-		return nil
-	}
+	// Selalu cek kernel: qdisc bisa hilang saat interface flap walau proses
+	// ini pernah memasangnya (cache lama membuat re-apply gagal selamanya).
 	out, err := c.outputTC("qdisc", "show", "dev", c.iface)
 	if err != nil {
 		return err
@@ -365,6 +364,51 @@ func (c *Controller) delThrottleFilters(ip, classStr string) {
 func (c *Controller) tcClassExists(classStr string) bool {
 	out, err := c.outputTC("class", "show", "dev", c.iface, "classid", classStr)
 	return err == nil && strings.TrimSpace(out) != ""
+}
+
+// tcHasClassID reports whether the exact token "1:<classID>" appears in tc
+// output (class show or filter show). Exact token match avoids 1:1 matching
+// inside 1:10.
+func tcHasClassID(out string, classID int) bool {
+	want := fmt.Sprintf("%s%d", htbHandle, classID)
+	for _, f := range strings.Fields(out) {
+		if f == want {
+			return true
+		}
+	}
+	return false
+}
+
+// ActiveThrottleIP returns the IP currently throttled for mac, or "".
+func (c *Controller) ActiveThrottleIP(mac string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if r, ok := c.activeDevices[mac]; ok {
+		return r.IP
+	}
+	return ""
+}
+
+// ThrottleAlive reports whether the spoof helpers are running and the tc
+// class/filter for ip still exist.
+func (c *Controller) ThrottleAlive(ip string) bool {
+	st := c.loadThrottleState(ip)
+	if st == nil || st.ClassID == 0 {
+		return false
+	}
+	sp, err := loadSpoofState(c.spoofStatePath(ip))
+	if err != nil || sp == nil || !spoofStateAlive(sp) {
+		return false
+	}
+	classes, err := c.outputTC("class", "show", "dev", c.iface)
+	if err != nil || !tcHasClassID(classes, st.ClassID) {
+		return false
+	}
+	filters, err := c.outputTC("filter", "show", "dev", c.iface, "parent", htbHandle)
+	if err != nil || !tcHasClassID(filters, st.ClassID) {
+		return false
+	}
+	return true
 }
 
 func (c *Controller) hasActiveThrottleRules() bool {
