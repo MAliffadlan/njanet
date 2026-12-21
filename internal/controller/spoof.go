@@ -230,7 +230,7 @@ func spoofStateAlive(st *spoofState) bool {
 	return true
 }
 
-func killSpoofState(st *spoofState) error {
+func (c *Controller) killSpoofState(st *spoofState) error {
 	var errs []error
 	for _, pid := range st.PIDs {
 		if !spoofPIDMatches(pid, st.Iface, st.Target) {
@@ -240,12 +240,16 @@ func killSpoofState(st *spoofState) error {
 			errs = append(errs, fmt.Errorf("kill spoof pid %d: %w", pid, err))
 		}
 	}
+	// The RA helper may have removed the target's IPv6 default route and
+	// poisoned its neighbor cache; advertise the real router again once the
+	// helper is gone so the target recovers without waiting for a periodic RA.
+	c.restoreRA(st.Iface, st.MAC)
 	return errors.Join(errs...)
 }
 
 func (c *Controller) killSpoofHandles(target string) error {
 	var errs []error
-	for _, suffix := range []string{"gw", "tgt"} {
+	for _, suffix := range []string{"gw", "tgt", "ra"} {
 		key := target + "_" + suffix
 		cmd, ok := c.spoofProcs[key]
 		if !ok {
@@ -298,7 +302,7 @@ func (c *Controller) cleanupStaleSpoofs(preserveScheduled bool) (staleThrottle b
 				}
 				continue
 			}
-			if err := killSpoofState(st); err != nil {
+			if err := c.killSpoofState(st); err != nil {
 				errs = append(errs, err)
 			}
 			if err := os.Remove(entry.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -336,7 +340,7 @@ func (c *Controller) cleanupStaleSpoofs(preserveScheduled bool) (staleThrottle b
 			continue
 		}
 		// Scheduled/throttle-only leftovers are stale.
-		if err := killSpoofState(st); err != nil {
+		if err := c.killSpoofState(st); err != nil {
 			errs = append(errs, err)
 		}
 		if err := os.Remove(entry.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -383,7 +387,7 @@ func (c *Controller) startSpoof(target, purpose, mac string) error {
 			preserved = append(preserved, st.Purposes...)
 		}
 		// Stale entry: kill whatever is still identifiable and restart cleanly.
-		_ = killSpoofState(st)
+		_ = c.killSpoofState(st)
 		_ = os.Remove(path)
 	case errors.Is(err, fs.ErrNotExist):
 	default:
@@ -451,7 +455,7 @@ func (c *Controller) stopSpoof(target, purpose string) error {
 	if err := c.killSpoofHandles(target); err != nil {
 		errs = append(errs, err)
 	}
-	if err := killSpoofState(st); err != nil {
+	if err := c.killSpoofState(st); err != nil {
 		errs = append(errs, err)
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -516,7 +520,7 @@ func (c *Controller) stopAllSpoofs() error {
 		errs = append(errs, err)
 	}
 	for _, entry := range states {
-		if err := killSpoofState(entry.State); err != nil {
+		if err := c.killSpoofState(entry.State); err != nil {
 			errs = append(errs, err)
 		}
 		if err := os.Remove(entry.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -535,35 +539,58 @@ func (c *Controller) spawnSpoof(target string) (string, []int, map[string]*exec.
 		return "", nil, nil, fmt.Errorf("gateway IP is unknown")
 	}
 
+	raCmd, raPID, err := c.spawnRABlackhole(target)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	fail := func(err error) (string, []int, map[string]*exec.Cmd, error) {
+		if raCmd != nil {
+			killStarted(raCmd)
+		}
+		return "", nil, nil, err
+	}
+	finish := func(kind string, c1, c2 *exec.Cmd) (string, []int, map[string]*exec.Cmd, error) {
+		cmds := []*exec.Cmd{c1, c2}
+		if raCmd != nil {
+			cmds = append(cmds, raCmd)
+		}
+		if err := verifySpoofProcesses(cmds...); err != nil {
+			killStarted(cmds...)
+			return "", nil, nil, err
+		}
+		pids := []int{c1.Process.Pid, c2.Process.Pid}
+		procs := map[string]*exec.Cmd{"gw": c1, "tgt": c2}
+		if raCmd != nil {
+			pids = append(pids, raPID)
+			procs["ra"] = raCmd
+		}
+		return kind, pids, procs, nil
+	}
+
 	if arpspoof := findExecutable("arpspoof"); arpspoof != "" {
 		c1 := exec.Command(arpspoof, "-i", c.iface, "-t", target, c.gatewayIP)
 		if err := c1.Start(); err != nil {
-			return "", nil, nil, fmt.Errorf("start arpspoof toward target: %w", err)
+			return fail(fmt.Errorf("start arpspoof toward target: %w", err))
 		}
 		c2 := exec.Command(arpspoof, "-i", c.iface, "-t", c.gatewayIP, target)
 		if err := c2.Start(); err != nil {
 			killStarted(c1)
-			return "", nil, nil, fmt.Errorf("start arpspoof toward gateway: %w", err)
+			return fail(fmt.Errorf("start arpspoof toward gateway: %w", err))
 		}
-		if err := verifySpoofProcesses(c1, c2); err != nil {
-			killStarted(c1, c2)
-			return "", nil, nil, err
-		}
-		return "arpspoof", []int{c1.Process.Pid, c2.Process.Pid},
-			map[string]*exec.Cmd{"gw": c1, "tgt": c2}, nil
+		return finish("arpspoof", c1, c2)
 	}
 
 	python := findExecutable("python3")
 	if python == "" {
-		return "", nil, nil, fmt.Errorf("arpspoof not found and python3 is not installed; install dsniff or python3")
+		return fail(fmt.Errorf("arpspoof not found and python3 is not installed; install dsniff or python3"))
 	}
 	myMAC := normalizeMAC(c.getMyMAC())
 	gatewayMAC := normalizeMAC(c.getGatewayMAC())
 	targetMAC := normalizeMAC(c.getMAC(target))
 	if myMAC == "" || gatewayMAC == "" || targetMAC == "" {
-		return "", nil, nil, fmt.Errorf(
+		return fail(fmt.Errorf(
 			"cannot spoof %s: missing MAC (local=%q gateway=%q target=%q); run 'sudo njanet scan' first",
-			target, myMAC, gatewayMAC, targetMAC)
+			target, myMAC, gatewayMAC, targetMAC))
 	}
 	arg := func(senderIP, senderMAC, destIP, destMAC string) string {
 		return spoofPythonSource + fmt.Sprintf("arp(%q, %q, %q, %q, %q)",
@@ -572,19 +599,14 @@ func (c *Controller) spawnSpoof(target string) (string, []int, map[string]*exec.
 
 	c1 := exec.Command(python, "-c", arg(c.gatewayIP, myMAC, target, targetMAC))
 	if err := c1.Start(); err != nil {
-		return "", nil, nil, fmt.Errorf("start python spoof toward target: %w", err)
+		return fail(fmt.Errorf("start python spoof toward target: %w", err))
 	}
 	c2 := exec.Command(python, "-c", arg(target, myMAC, c.gatewayIP, gatewayMAC))
 	if err := c2.Start(); err != nil {
 		killStarted(c1)
-		return "", nil, nil, fmt.Errorf("start python spoof toward gateway: %w", err)
+		return fail(fmt.Errorf("start python spoof toward gateway: %w", err))
 	}
-	if err := verifySpoofProcesses(c1, c2); err != nil {
-		killStarted(c1, c2)
-		return "", nil, nil, err
-	}
-	return "python", []int{c1.Process.Pid, c2.Process.Pid},
-		map[string]*exec.Cmd{"gw": c1, "tgt": c2}, nil
+	return finish("python", c1, c2)
 }
 
 func killStarted(cmds ...*exec.Cmd) {

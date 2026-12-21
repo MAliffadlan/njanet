@@ -15,6 +15,11 @@ func main() {
 		return
 	}
 
+	if os.Args[1] == "__ra-blackhole" {
+		cmdRABlackhole(os.Args[2:])
+		return
+	}
+
 	ifaceName := os.Getenv("NJANET_IFACE")
 	if ifaceName == "" {
 		ifaceName = autoDetectInterface()
