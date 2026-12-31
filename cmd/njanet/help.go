@@ -21,6 +21,7 @@ var helpAliases = map[string]string{
 	"st": "stats", "stats": "stats",
 	"rs": "reset", "reset": "reset",
 	"sched": "schedule", "schedule": "schedule",
+	"doctor": "doctor", "doc": "doctor", "dr": "doctor",
 }
 
 var helpDetails = map[string]string{
@@ -49,18 +50,19 @@ KETERANGAN
   njanet throttle (alias: t) — batasi kecepatan satu perangkat. (*)
 
 PENGGUNAAN
-  sudo njanet t IP|MAC KBPS [--watch | -w]
+  sudo njanet t IP|MAC KBPS [--no-watch]
 
 KETERANGAN
   KBPS 0 = kembali normal. Contoh KBPS: 16 (hampir mati), 64 (WA saja),
-  256 (browsing), 1024 (hampir normal). --watch mengikuti perangkat
-  kalau IP-nya berubah (DHCP). Tekan Ctrl+C untuk berhenti & memulihkan.
+  256 (browsing), 1024 (hampir normal). Perangkat otomatis diikuti lewat
+  MAC-nya kalau IP-nya berubah (DHCP); pakai --no-watch untuk mematikan.
+  Tekan Ctrl+C (atau tutup terminal) untuk berhenti & memulihkan.
   Target harus terlihat di ARP untuk KBPS > 0; KBPS 0 boleh offline.
   IP laptop sendiri dan gateway otomatis ditolak.
 
 CONTOH
   sudo njanet t 192.168.1.8 64
-  sudo njanet t 192.168.1.8 64 --watch
+  sudo njanet t 192.168.1.8 64 --no-watch
   sudo njanet t 192.168.1.8 0`,
 	"block": `NAMA
   njanet block (alias: b) — putuskan koneksi satu perangkat. (*)
@@ -190,6 +192,17 @@ CONTOH
   njanet sched add 192.168.1.8 block 00:00-06:00
   njanet sched add 192.168.1.8 64 22:00-06:00 weekdays
   sudo njanet sched run`,
+	"doctor": `NAMA
+  njanet doctor (alias: dr) — cek program & lingkungan yang dibutuhkan.
+
+PENGGUNAAN
+  njanet doctor
+
+KETERANGAN
+  Memeriksa program yang dipakai njanet (ip, tc, iptables, arp-scan,
+  arpspoof/python3, dll), status root, interface, ip_forward, dan
+  database. Program yang kurang ditandai ✘ beserta paket apt-nya.
+  Tidak perlu sudo; exit code 1 kalau ada program wajib yang hilang.`,
 }
 
 // printHelpDetail menampilkan bantuan satu perintah (gaya man-page).

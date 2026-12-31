@@ -55,6 +55,8 @@ func main() {
 		cmdSchedule(ifaceName)
 	case "monitor", "m", "mon":
 		cmdMonitor(ifaceName)
+	case "doctor", "doc", "dr":
+		cmdDoctor(ifaceName)
 	case "help", "-h", "--help":
 		if len(os.Args) >= 3 && !printHelpDetail(os.Args[2]) {
 			fmt.Printf("Perintah tidak dikenal: %s\n\n", os.Args[2])
@@ -83,7 +85,7 @@ PINDAI & PANTAU
   rt, router                Pindai web interface router
 
 BATASI & BLOKIR (*)
-  t, throttle IP|MAC KBPS [-w]  Batasi kecepatan (KBPS 0 = normal lagi)
+  t, throttle IP|MAC KBPS  Batasi kecepatan (auto ikut MAC; KBPS 0 = normal)
   b, block IP|MAC           Putuskan koneksi perangkat
   ub, unblock IP|MAC        Pulihkan koneksi perangkat
   h, hog KBPS               Batasi SEMUA perangkat kecuali laptop ini
@@ -99,6 +101,7 @@ JADWAL OTOMATIS
 LAINNYA
   p, protect ...            Kecualikan perangkat dari hog (add|remove|list)
   rn, rename IP|MAC NAMA    Beri nama perangkat
+  doctor                    Cek program & lingkungan yang dibutuhkan
   help [perintah]           Bantuan ini / detail satu perintah
 
 CONTOH

@@ -34,11 +34,12 @@ State runtime (lock, PID spoof, state scheduler) disimpan di `/run/njanet`; data
 - Block — putuskan koneksi perangkat
 - Hog — batasi semua perangkat kecuali laptop sendiri
 - Protect — lindungi perangkat dari Hog (by MAC, cross-network)
-- Watch — auto-track perangkat saat IP berubah (`--watch`)
+- Watch — auto-track perangkat saat IP berubah (otomatis, matikan dengan `--no-watch`)
 - Schedule — blokir/batasi otomatis per jam & hari (`sched`)
 - ARP Spoof Defense — deteksi & counter serangan ARP spoof
 - Monitor — live scan otomatis tiap 5 detik
 - Rename — beri nama sendiri pada perangkat
+- Doctor — cek kelengkapan program & lingkungan (`njanet doctor`)
 - Auto-detect interface (WiFi / LAN)
 - Vendor lookup online (macvendors.com)
 
@@ -101,7 +102,7 @@ PINDAI & PANTAU
   rt, router                Pindai web interface router
 
 BATASI & BLOKIR (*)
-  t, throttle IP|MAC KBPS [-w]  Batasi kecepatan (KBPS 0 = normal lagi)
+  t, throttle IP|MAC KBPS       Batasi kecepatan (KBPS 0 = normal lagi)
   b, block IP|MAC               Putuskan koneksi perangkat
   ub, unblock IP|MAC            Pulihkan koneksi perangkat
   h, hog KBPS                   Batasi SEMUA perangkat kecuali laptop ini
@@ -116,7 +117,8 @@ JADWAL OTOMATIS
 
 LAINNYA
   p, protect ...            Kecualikan perangkat dari hog (add|remove|list)
-  rn, rename IP NAMA        Beri nama perangkat
+  rn, rename IP|MAC NAMA    Beri nama perangkat
+  doctor                    Cek program & lingkungan yang dibutuhkan
   help [perintah]           Bantuan ini / detail satu perintah
 ```
 
@@ -133,8 +135,8 @@ sudo njanet s
 # Batasi kecepatan (64 Kbps — WhatsApp saja cukup)
 sudo njanet t 192.168.1.8 64
 
-# Batasi + auto-track jika IP berubah
-sudo njanet t 192.168.1.8 64 --watch
+# Auto-track MAC aktif otomatis; kalau mau mematikan:
+sudo njanet t 192.168.1.8 64 --no-watch
 
 # Block/unblock memakai IP atau MAC; unblock MAC membersihkan semua IP
 # yang pernah tercatat untuk perangkat itu
@@ -217,7 +219,7 @@ Throttle / Block:
 | VPN | Tidak berfungsi |
 | IPv6 | Throttle/block hanya membatasi IPv4. IPv6 target dinetralkan lewat RA blackhole (butuh IPv6 default route di laptop); tanpa itu trafik IPv6 tidak dibatasi |
 | Laptop mati / suspend | Throttle ikut mati |
-| Perangkat restart | Tanpa `--watch`, aturan hilang |
+| Perangkat restart | Auto-track MAC aktif otomatis; IP baru diikuti, `--no-watch` mematikan |
 | Target tidak terlihat di ARP | Block/throttle ditolak; scan dulu atau targetkan saat online |
 | Daemon scheduler crash/mati | State ada di `/run/njanet`; jalankan ulang `sched run` untuk rekonsiliasi, atau `reset` |
 | IP perangkat berubah saat offline | Hapus jadwal lewat ID/MAC; IP lama tidak dipakai untuk enforcement |
