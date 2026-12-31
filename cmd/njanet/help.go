@@ -138,10 +138,11 @@ KETERANGAN
   njanet rename (alias: rn) — beri nama sendiri pada perangkat.
 
 PENGGUNAAN
-  njanet rn IP NAMA
+  njanet rn IP|MAC NAMA
 
 CONTOH
-  njanet rn 192.168.1.8 HP-Andi`,
+  njanet rn 192.168.1.8 HP-Andi
+  njanet rn 3A:3B:6F:AD:49:C6 HP-Andi`,
 	"router": `NAMA
   njanet router (alias: rt) — pindai web interface router.
 

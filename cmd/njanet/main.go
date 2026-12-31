@@ -98,7 +98,7 @@ JADWAL OTOMATIS
 
 LAINNYA
   p, protect ...            Kecualikan perangkat dari hog (add|remove|list)
-  rn, rename IP NAMA        Beri nama perangkat
+  rn, rename IP|MAC NAMA    Beri nama perangkat
   help [perintah]           Bantuan ini / detail satu perintah
 
 CONTOH

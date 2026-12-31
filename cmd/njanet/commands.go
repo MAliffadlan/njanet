@@ -247,7 +247,7 @@ func cmdProtect(ifaceName string) {
 
 func cmdRename(ifaceName string) {
 	if len(os.Args) < 4 {
-		fmt.Println("Usage: njanet rename <ip> <nickname>")
+		fmt.Println("Usage: njanet rename <ip|mac> <nickname>")
 		return
 	}
 	target := os.Args[2]
@@ -255,7 +255,12 @@ func cmdRename(ifaceName string) {
 		fmt.Fprintf(os.Stderr, "Invalid IP or MAC address: %s\n", target)
 		os.Exit(1)
 	}
-	name := os.Args[3]
+	if isValidMAC(target) {
+		// MAC di database selalu huruf besar, jadi input huruf kecil disamakan dulu.
+		target = strings.ToUpper(target)
+	}
+	// Nama boleh lebih dari satu kata: njanet rn <target> hp adik
+	name := strings.Join(os.Args[3:], " ")
 
 	database := initDB()
 	defer database.Close()
