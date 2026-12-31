@@ -1,6 +1,9 @@
 package controller
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 func TestTCHasClassID(t *testing.T) {
 	classes := "class htb 1:10 root prio 0 rate 64Kbit ceil 64Kbit\nclass htb 1:100 parent 1:1\n"
@@ -39,8 +42,8 @@ func TestThrottleStatePersistsAcrossProcesses(t *testing.T) {
 	if st == nil || st.ClassID != 11 || st.Speed != 200 {
 		t.Fatalf("state lintas proses tidak terbaca: %+v", st)
 	}
-	if got := c2.nextClassID(); got == 11 {
-		t.Fatalf("class 11 dipakai ulang untuk perangkat lain")
+	if got, err := c2.nextClassID(); err != nil || got == 11 {
+		t.Fatalf("class 11 dipakai ulang untuk perangkat lain (id=%d err=%v)", got, err)
 	}
 	if !c2.hasActiveThrottleRules() {
 		t.Fatalf("throttle aktif tidak terdeteksi dari state di disk")
@@ -50,7 +53,45 @@ func TestThrottleStatePersistsAcrossProcesses(t *testing.T) {
 	if c2.hasActiveThrottleRules() {
 		t.Fatalf("state yang sudah dilepas masih dianggap aktif")
 	}
-	if got := c2.nextClassID(); got != 11 {
-		t.Fatalf("class 11 tidak dipakai lagi setelah dilepas, dapat %d", got)
+	if got, err := c2.nextClassID(); err != nil || got != 11 {
+		t.Fatalf("class 11 tidak dipakai lagi setelah dilepas, dapat %d (err=%v)", got, err)
+	}
+}
+
+// Regresi: saat IP target berubah (mis. lewat --watch), state IP lama harus
+// dilepas. Kalau tidak, hasActiveThrottleRules() tetap true dan qdisc tidak
+// pernah dihapus setelah sesi selesai.
+func TestMoveThrottleStateDropsOldIP(t *testing.T) {
+	c := &Controller{iface: "enp2s0", stateDir: t.TempDir(), activeDevices: map[string]*DeviceRule{}}
+	c.saveThrottleState("192.168.1.10", 11, 200)
+
+	c.moveThrottleState("192.168.1.10", "192.168.1.20", 11, 200)
+
+	if st := c.loadThrottleState("192.168.1.10"); st != nil {
+		t.Fatalf("state IP lama masih ada: %+v", st)
+	}
+	st := c.loadThrottleState("192.168.1.20")
+	if st == nil || st.ClassID != 11 || st.Speed != 200 {
+		t.Fatalf("state IP baru tidak tersimpan: %+v", st)
+	}
+	if got, err := c.nextClassID(); err != nil || got != 12 {
+		t.Fatalf("class 11 harus dianggap terpakai, dapat %d (err=%v)", got, err)
+	}
+
+	c.clearThrottleState("192.168.1.20")
+	if c.hasActiveThrottleRules() {
+		t.Fatalf("tidak ada state tersisa, tapi masih dianggap ada throttle aktif")
+	}
+}
+
+// Regresi: semua class ID 11..99 terpakai -> harus error, bukan mengembalikan
+// 99 yang bisa menimpa throttle perangkat lain.
+func TestNextClassIDErrorsWhenFull(t *testing.T) {
+	c := &Controller{iface: "enp2s0", stateDir: t.TempDir(), activeDevices: map[string]*DeviceRule{}}
+	for id := 11; id <= 99; id++ {
+		c.saveThrottleState(fmt.Sprintf("10.0.0.%d", id), id, 64)
+	}
+	if got, err := c.nextClassID(); err == nil {
+		t.Fatalf("nextClassID = %d, want error when all IDs are used", got)
 	}
 }

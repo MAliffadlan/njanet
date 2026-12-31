@@ -307,7 +307,12 @@ func (c *Controller) ThrottleDevice(dev *db.Device, speedKbps int) error {
 	newClass := rule.ClassID == 0
 	classID := rule.ClassID
 	if classID == 0 {
-		classID = c.nextClassID()
+		next, err := c.nextClassID()
+		if err != nil {
+			rollbackSpoof()
+			return err
+		}
+		classID = next
 		rule.ClassID = classID
 	}
 	classStr := fmt.Sprintf("1:%d", classID)
@@ -349,8 +354,19 @@ func (c *Controller) ThrottleDevice(dev *db.Device, speedKbps int) error {
 	}
 
 	rule.SpeedLimit = speedKbps
-	c.saveThrottleState(dev.IP, classID, speedKbps)
+	c.moveThrottleState(oldIP, dev.IP, classID, speedKbps)
 	return nil
+}
+
+// moveThrottleState records the throttle under newIP and drops the record for
+// oldIP after a target IP change. Leaving the old file behind would keep
+// hasActiveThrottleRules() true (so the qdisc is never removed) and make
+// nextClassID treat the class as still used.
+func (c *Controller) moveThrottleState(oldIP, newIP string, classID, speed int) {
+	c.saveThrottleState(newIP, classID, speed)
+	if oldIP != "" && oldIP != newIP {
+		c.clearThrottleState(oldIP)
+	}
 }
 
 func (c *Controller) delThrottleFilters(ip, classStr string) {
@@ -775,7 +791,7 @@ func (c *Controller) getOrCreateRule(dev *db.Device) *DeviceRule {
 	return rule
 }
 
-func (c *Controller) nextClassID() int {
+func (c *Controller) nextClassID() (int, error) {
 	used := make(map[int]bool)
 	for _, r := range c.activeDevices {
 		if r.ClassID > 0 {
@@ -791,10 +807,10 @@ func (c *Controller) nextClassID() int {
 	}
 	for id := 11; id < 100; id++ {
 		if !used[id] {
-			return id
+			return id, nil
 		}
 	}
-	return 99
+	return 0, fmt.Errorf("all throttle class IDs 11-99 are in use (max %d devices)", 100-11)
 }
 
 // throttleState mengingat class ID antar proses. Setiap perintah njanet
