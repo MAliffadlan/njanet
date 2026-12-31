@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -923,8 +924,13 @@ func cmdRouter(ifaceName string) {
 
 	fmt.Printf("🔍 Scanning router web interface: %s\n\n", gateway)
 
-	// Timeout prevents hanging on ports that accept TCP but never respond to HTTP
-	client := &http.Client{Timeout: 3 * time.Second}
+	// Timeout prevents hanging on ports that accept TCP but never respond to HTTP.
+	// Router web UIs almost always use self-signed certificates, so verification
+	// is skipped: this scan only reads the page title and sends no credentials.
+	client := &http.Client{
+		Timeout:   3 * time.Second,
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}},
+	}
 
 	for _, port := range ports {
 		addr := net.JoinHostPort(gateway, strconv.Itoa(port))
@@ -934,35 +940,20 @@ func cmdRouter(ifaceName string) {
 		}
 		conn.Close()
 
-		// Try to get the title/name
 		protocol := "http"
 		if port == 443 || port == 8443 {
 			protocol = "https"
 		}
 		title := ""
-		url := fmt.Sprintf("%s://%s:%d", protocol, gateway, port)
+		url := fmt.Sprintf("%s://%s", protocol, addr)
 		resp, err := client.Get(url)
 		if err == nil {
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 			resp.Body.Close()
-			// Extract title
-			content := string(body)
-			if start := strings.Index(content, "<title>"); start != -1 {
-				start += 7
-				if end := strings.Index(content[start:], "</title>"); end != -1 {
-					title = strings.TrimSpace(content[start : start+end])
-					if len(title) > 60 {
-						title = title[:60] + "..."
-					}
-				}
-			}
+			title = extractHTMLTitle(string(body))
 		}
 
-		status := "🔴"
-		if title != "" {
-			status = "🟢"
-		}
-		fmt.Printf("  %s  Port %d", status, port)
+		fmt.Printf("  🟢  Port %d", port)
 		if title != "" {
 			fmt.Printf("  →  %s", title)
 		}
@@ -970,4 +961,21 @@ func cmdRouter(ifaceName string) {
 	}
 	fmt.Println()
 	fmt.Println("✅ Scan complete")
+}
+
+// extractHTMLTitle returns the first <title> element's text, matched
+// case-insensitively, whitespace-collapsed, and truncated to 60 runes.
+func extractHTMLTitle(content string) string {
+	lower := strings.ToLower(content)
+	start := strings.Index(lower, "<title>")
+	if start == -1 {
+		return ""
+	}
+	start += len("<title>")
+	end := strings.Index(lower[start:], "</title>")
+	if end == -1 {
+		return ""
+	}
+	title := strings.Join(strings.Fields(content[start:start+end]), " ")
+	return truncate(title, 60)
 }

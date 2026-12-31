@@ -83,7 +83,7 @@ PINDAI & PANTAU
   rt, router                Pindai web interface router
 
 BATASI & BLOKIR (*)
-  t, throttle IP KBPS [-w]  Batasi kecepatan (KBPS 0 = normal lagi)
+  t, throttle IP|MAC KBPS [-w]  Batasi kecepatan (KBPS 0 = normal lagi)
   b, block IP|MAC           Putuskan koneksi perangkat
   ub, unblock IP|MAC        Pulihkan koneksi perangkat
   h, hog KBPS               Batasi SEMUA perangkat kecuali laptop ini
@@ -91,9 +91,9 @@ BATASI & BLOKIR (*)
   rs, reset                 Hapus semua aturan NjaNet
 
 JADWAL OTOMATIS
-  sched add IP AKSI JAM [hari]  Tambah jadwal (block | KBPS, JAM 22:00-06:00)
+  sched add IP|MAC AKSI JAM [hari]  Tambah jadwal (block | KBPS, JAM 22:00-06:00)
   sched list                    Lihat semua jadwal
-  sched remove ID|IP            Hapus jadwal
+  sched remove ID|IP|MAC        Hapus jadwal
   sched run (*)                 Jalankan penjadwal (daemon, Ctrl+C = stop)
 
 LAINNYA

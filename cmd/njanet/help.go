@@ -49,7 +49,7 @@ KETERANGAN
   njanet throttle (alias: t) — batasi kecepatan satu perangkat. (*)
 
 PENGGUNAAN
-  sudo njanet t IP KBPS [--watch | -w]
+  sudo njanet t IP|MAC KBPS [--watch | -w]
 
 KETERANGAN
   KBPS 0 = kembali normal. Contoh KBPS: 16 (hampir mati), 64 (WA saja),
@@ -169,9 +169,9 @@ KETERANGAN
   njanet schedule (alias: sched) — blokir/batasi otomatis per jam & hari.
 
 PENGGUNAAN
-  njanet sched add IP {block|KBPS} HH:MM-HH:MM [hari]
+  njanet sched add IP|MAC {block|KBPS} HH:MM-HH:MM [hari]
   njanet sched list
-  njanet sched remove ID|IP
+  njanet sched remove ID|IP|MAC
   sudo njanet sched run [--every 30s]
 
 KETERANGAN
