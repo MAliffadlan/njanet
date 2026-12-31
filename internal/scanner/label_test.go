@@ -3,7 +3,7 @@ package scanner
 import (
 	"testing"
 
-	db "github.com/mectov/njanet/internal/db"
+	db "github.com/MAliffadlan/njanet/internal/db"
 )
 
 // Dua bug nyata: label berisi "Unknown" mentah, dan hostname hasil tool luar

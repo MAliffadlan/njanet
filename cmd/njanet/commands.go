@@ -18,8 +18,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mectov/njanet/internal/db"
-	"github.com/mectov/njanet/internal/scanner"
+	"github.com/MAliffadlan/njanet/internal/db"
+	"github.com/MAliffadlan/njanet/internal/scanner"
 )
 
 // --- Scan ---

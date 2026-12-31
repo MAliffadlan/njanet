@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/mectov/njanet/internal/db"
+	"github.com/MAliffadlan/njanet/internal/db"
 )
 
 func testTargetDB(t *testing.T) *db.Database {

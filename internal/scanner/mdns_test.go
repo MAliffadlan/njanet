@@ -3,7 +3,7 @@ package scanner
 import (
 	"testing"
 
-	dbdevice "github.com/mectov/njanet/internal/db"
+	dbdevice "github.com/MAliffadlan/njanet/internal/db"
 )
 
 type dbDevice = dbdevice.Device

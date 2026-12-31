@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mectov/njanet/internal/db"
+	"github.com/MAliffadlan/njanet/internal/db"
 )
 
 func TestScheduleWantsOvernightBelongsToStartDay(t *testing.T) {

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/mectov/njanet/internal/db"
+	"github.com/MAliffadlan/njanet/internal/db"
 )
 
 type fakeSchedCtrl struct {

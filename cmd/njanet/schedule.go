@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mectov/njanet/internal/db"
+	"github.com/MAliffadlan/njanet/internal/db"
 )
 
 // --- Schedule: automatic block/throttle by time window ---

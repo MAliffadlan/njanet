@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/mectov/njanet/internal/controller"
-	"github.com/mectov/njanet/internal/db"
-	"github.com/mectov/njanet/internal/scanner"
+	"github.com/MAliffadlan/njanet/internal/controller"
+	"github.com/MAliffadlan/njanet/internal/db"
+	"github.com/MAliffadlan/njanet/internal/scanner"
 )
 
 func initDB() *db.Database {

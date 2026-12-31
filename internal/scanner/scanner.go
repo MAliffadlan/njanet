@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mectov/njanet/internal/db"
+	"github.com/MAliffadlan/njanet/internal/db"
 	"golang.org/x/net/icmp"
 	"golang.org/x/net/ipv4"
 )

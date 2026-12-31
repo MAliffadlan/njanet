@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/mectov/njanet/internal/controller"
+	"github.com/MAliffadlan/njanet/internal/controller"
 )
 
 // cmdRABlackhole is an internal child command. It keeps the target's IPv6

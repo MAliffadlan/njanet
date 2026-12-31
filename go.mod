@@ -1,4 +1,4 @@
-module github.com/mectov/njanet
+module github.com/MAliffadlan/njanet
 
 go 1.26.0
 

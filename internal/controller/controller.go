@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/mectov/njanet/internal/db"
+	"github.com/MAliffadlan/njanet/internal/db"
 )
 
 type Controller struct {
