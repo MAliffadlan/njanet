@@ -18,6 +18,8 @@ type ARPDefender struct {
 	running    atomic.Bool
 	verbose    bool
 	alertFunc  func(alert ARPSpoofAlert)
+	lastAlert  map[string]time.Time
+	runFn      func(name string, args ...string)
 }
 
 type ARPSpoofAlert struct {
@@ -38,6 +40,7 @@ func NewARPDefender(iface, gatewayIP, gatewayMAC, myIP, myMAC string) *ARPDefend
 		gatewayMAC: strings.ToUpper(gatewayMAC),
 		myIP:       myIP,
 		myMAC:      strings.ToUpper(myMAC),
+		lastAlert:  make(map[string]time.Time),
 	}
 }
 
@@ -57,12 +60,9 @@ func (d *ARPDefender) Start(verbose bool) {
 		fmt.Println()
 	}
 
-	// Store baseline (clean ARP table)
-	baseARP := d.readARP()
-
 	go func() {
 		for d.running.Load() {
-			alerts := d.checkARP(baseARP)
+			alerts := d.checkARP()
 			if d.verbose {
 				fmt.Printf("\r🛡️ ARP Defense active (%s)      ", time.Now().Format("15:04:05"))
 			}
@@ -101,9 +101,15 @@ func (d *ARPDefender) readARP() map[string]string {
 	return table
 }
 
-// checkARP compares current ARP against baseline to detect spoofing
-func (d *ARPDefender) checkARP(baseline map[string]string) []ARPSpoofAlert {
-	current := d.readARP()
+// checkARP compares the current ARP table against the expected gateway MAC.
+func (d *ARPDefender) checkARP() []ARPSpoofAlert {
+	return d.checkARPTable(d.readARP())
+}
+
+// checkARPTable is the pure detection core: it classifies the given table
+// without touching the system. It reports gateway spoofing (a real victim with
+// a known correct MAC) and one-MAC-many-IPs anomalies (informational only).
+func (d *ARPDefender) checkARPTable(current map[string]string) []ARPSpoofAlert {
 	var alerts []ARPSpoofAlert
 
 	// 1. Check: gateway MAC changed? = Someone spoofing the gateway
@@ -153,9 +159,21 @@ func (d *ARPDefender) checkARP(baseline map[string]string) []ARPSpoofAlert {
 }
 
 func (d *ARPDefender) handleAlert(alert ARPSpoofAlert) {
+	key := alert.VictimIP + "|" + alert.FakeMAC
+	if last, ok := d.lastAlert[key]; ok && time.Since(last) < 10*time.Second {
+		return
+	}
+	if d.lastAlert == nil {
+		d.lastAlert = make(map[string]time.Time)
+	}
+	d.lastAlert[key] = time.Now()
+
 	if d.verbose {
-		fmt.Printf("\n⚠️  [%s] ARP SPOOF DETECTED!\n", alert.Time.Format("15:04:05"))
-		if alert.VictimIP == d.gatewayIP {
+		if alert.RealMAC == "unknown" {
+			fmt.Printf("\n⚠️  [%s] ARP ANOMALY: MAC %s claims multiple IPs (first: %s)\n",
+				alert.Time.Format("15:04:05"), alert.FakeMAC, alert.VictimIP)
+		} else {
+			fmt.Printf("\n⚠️  [%s] ARP SPOOF DETECTED!\n", alert.Time.Format("15:04:05"))
 			fmt.Printf("   Gateway %s is being spoofed!\n", alert.VictimIP)
 			fmt.Printf("   Real MAC:   %s\n", alert.RealMAC)
 			fmt.Printf("   Fake MAC:   %s\n", alert.FakeMAC)
@@ -165,27 +183,40 @@ func (d *ARPDefender) handleAlert(alert ARPSpoofAlert) {
 		}
 	}
 
-	// Auto-counter: delete fake ARP entry and restore real one
-	d.counterMeasure(alert)
+	// Only a gateway alert has a known real MAC to restore. Multi-IP alerts
+	// are common on VM/proxy-ARP networks and have no single correct entry,
+	// so repairing them would delete legitimate ARP entries.
+	if alert.VictimIP == d.gatewayIP && alert.RealMAC != "" && alert.RealMAC != "unknown" {
+		d.counterMeasure(alert)
+	}
+
+	if d.alertFunc != nil {
+		d.alertFunc(alert)
+	}
 }
 
-// counterMeasure restores correct ARP entries
+// run executes a helper command, going through runFn in tests.
+func (d *ARPDefender) run(name string, args ...string) {
+	if d.runFn != nil {
+		d.runFn(name, args...)
+		return
+	}
+	exec.Command(name, args...).Run()
+}
+
+// counterMeasure restores the correct gateway ARP entry: delete the poisoned
+// one and ping the gateway so the kernel re-learns the real MAC. Unlike
+// `arp -s` this does not leave a permanent static entry behind if the
+// router's MAC legitimately changes later (router swap, AP roaming).
 func (d *ARPDefender) counterMeasure(alert ARPSpoofAlert) {
 	if d.verbose {
 		fmt.Println("   🔧 Restoring ARP...")
 	}
 
-	// Delete the fake ARP entry
-	exec.Command("arp", "-d", alert.VictimIP).Run()
+	d.run("arp", "-d", alert.VictimIP)
+	d.run("ping", "-c", "1", "-W", "1", alert.VictimIP)
 
-	// Force correct static ARP entry
-	exec.Command("arp", "-s", alert.VictimIP, alert.RealMAC).Run()
-
-	if alert.SpooferIP != "" && d.verbose {
+	if d.verbose {
 		fmt.Printf("   ✅ Fixed: %s → %s\n", alert.VictimIP, alert.RealMAC)
-	}
-
-	if d.alertFunc != nil {
-		d.alertFunc(alert)
 	}
 }

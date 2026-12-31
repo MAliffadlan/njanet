@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"sort"
 	"strconv"
@@ -824,6 +825,14 @@ func printTopCount(title string, counts map[string]int, n int) {
 // --- Defend ---
 
 func cmdDefend(ifaceName string) {
+	if os.Geteuid() != 0 {
+		fmt.Fprintln(os.Stderr, "❌ Root required: jalankan dengan sudo untuk defend (arp butuh root)")
+		os.Exit(1)
+	}
+	if _, err := exec.LookPath("arp"); err != nil {
+		fmt.Fprintln(os.Stderr, "❌ Perintah 'arp' tidak ditemukan; install net-tools: sudo apt install net-tools")
+		os.Exit(1)
+	}
 	gatewayIP := getGatewayIP()
 	gatewayMAC := resolveGatewayMAC()
 
