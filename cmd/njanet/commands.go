@@ -10,12 +10,10 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"os/signal"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/MAliffadlan/njanet/internal/db"
@@ -441,10 +439,16 @@ func cmdThrottle(ifaceName string) {
 		os.Exit(1)
 	}
 
-	watchMode := false
+	// Default: ikuti perangkat lewat MAC-nya, jadi kalau HP reconnect dan
+	// dapat IP baru dari DHCP, throttle-nya ikut pindah. --no-watch buat
+	// mematikan perilaku ini.
+	watchMode := true
 	for _, a := range os.Args {
-		if a == "--watch" || a == "-w" {
+		switch a {
+		case "--watch", "-w":
 			watchMode = true
+		case "--no-watch", "-n":
+			watchMode = false
 		}
 	}
 
@@ -471,7 +475,7 @@ func cmdThrottle(ifaceName string) {
 	if watchMode && dev.MAC != "00:00:00:00:00:00" {
 		database.AddWatch(dev.MAC, dev.IP, "throttle", speed, false)
 		fmt.Printf("🔍 Watch active for %s (MAC: %s)\n", target, dev.MAC)
-		fmt.Println("   Auto-track IP changes every 10s")
+		fmt.Println("   Auto-track IP changes (ARP check every 10s, full scan every 60s)")
 	}
 
 	fmt.Printf("🐢 Throttled: %s -> %d Kbps\n", target, speed)
@@ -508,25 +512,53 @@ func cmdThrottle(ifaceName string) {
 		watchWG.Add(1)
 		go func() {
 			defer watchWG.Done()
-			for {
-				// Scan once per tick, then match every active watch entry against it.
+			reapply := func(mac, oldIP, newIP string, speed int) {
+				fmt.Printf("\n🔍 %s changed IP: %s -> %s\n", mac, oldIP, newIP)
+				if err := ctrl.ThrottleDevice(&db.Device{MAC: mac, IP: newIP}, speed); err != nil {
+					fmt.Fprintf(os.Stderr, "   ⚠️  Gagal re-apply throttle ke %s: %v\n", newIP, err)
+					return
+				}
+				database.UpdateWatchIP(mac, newIP)
+				fmt.Printf("   Re-applied throttle to %s\n", newIP)
+			}
+			for tick := 0; ; tick++ {
 				entries, _ := database.GetWatchlist()
-				ctx := context.Background()
-				result, err := sc.Scan(ctx)
-				if err == nil {
-					for _, e := range entries {
-						if !e.Active || e.MAC == "" {
-							continue
-						}
-						for _, d := range result.Devices {
-							if d.MAC == e.MAC && d.IP != e.IP {
-								fmt.Printf("\n🔍 %s changed IP: %s -> %s\n", e.MAC, e.IP, d.IP)
-								if err := ctrl.ThrottleDevice(d, e.SpeedKbps); err != nil {
-									fmt.Fprintf(os.Stderr, "   ⚠️  Gagal re-apply throttle ke %s: %v\n", d.IP, err)
-									continue
+				// /proc/net/arp is free to read and already shows the new IP
+				// right after a device reconnects, so check it every tick.
+				// A full network scan runs only every 6th tick (60s) or when
+				// a watched MAC is missing from the ARP table.
+				arpEntries := readARPEntries()
+				needScan := tick%6 == 0
+				moved := false
+				for _, e := range entries {
+					if !e.Active || e.MAC == "" {
+						continue
+					}
+					if newIP, ok := findWatchedIPMove(e.MAC, e.IP, arpEntries); ok {
+						reapply(e.MAC, e.IP, newIP, e.SpeedKbps)
+						moved = true
+						continue
+					}
+					if !arpHasMAC(arpEntries, e.MAC) {
+						needScan = true
+					}
+				}
+				if moved {
+					entries, _ = database.GetWatchlist()
+				}
+				if needScan {
+					ctx := context.Background()
+					result, err := sc.Scan(ctx)
+					if err == nil {
+						for _, e := range entries {
+							if !e.Active || e.MAC == "" {
+								continue
+							}
+							for _, d := range result.Devices {
+								if d.MAC == e.MAC && d.IP != e.IP {
+									reapply(e.MAC, e.IP, d.IP, e.SpeedKbps)
+									break
 								}
-								database.UpdateWatchIP(e.MAC, d.IP)
-								fmt.Printf("   Re-applied throttle to %s\n", d.IP)
 							}
 						}
 					}
@@ -541,7 +573,7 @@ func cmdThrottle(ifaceName string) {
 	}
 
 	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	notifyShutdownSignals(sig)
 	<-sig
 
 	fmt.Println("\n🔄 Restoring network...")
@@ -653,7 +685,7 @@ func cmdHog(ifaceName string) {
 	fmt.Println()
 
 	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	notifyShutdownSignals(sig)
 	<-sig
 
 	fmt.Println("\n🔄 Restoring all devices...")
@@ -687,7 +719,7 @@ func cmdMonitor(ifaceName string) {
 	defer database.Close()
 
 	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	notifyShutdownSignals(sigCh)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -867,7 +899,7 @@ func cmdDefend(ifaceName string) {
 	defender.Start(true)
 
 	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	notifyShutdownSignals(sig)
 	<-sig
 
 	defender.Stop()

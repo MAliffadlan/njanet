@@ -4,12 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/MAliffadlan/njanet/internal/db"
@@ -698,7 +696,7 @@ func cmdSchedRun(ifaceName string) {
 	defer ticker.Stop()
 
 	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	notifyShutdownSignals(sig)
 	for {
 		select {
 		case <-ticker.C:

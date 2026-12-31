@@ -4,13 +4,21 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
 	"github.com/MAliffadlan/njanet/internal/db"
 )
+
+// notifyShutdownSignals registers the signals that must end in a clean
+// restore: Ctrl+C, kill, and SIGHUP (terminal closed or SSH session dropped).
+func notifyShutdownSignals(ch chan os.Signal) {
+	signal.Notify(ch, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+}
 
 func isValidIP(ip string) bool {
 	return net.ParseIP(ip) != nil
@@ -59,6 +67,26 @@ func readARPEntries() []arpEntry {
 		entries = append(entries, arpEntry{IP: ip, MAC: mac})
 	}
 	return entries
+}
+
+func arpHasMAC(entries []arpEntry, mac string) bool {
+	for _, e := range entries {
+		if strings.EqualFold(e.MAC, mac) {
+			return true
+		}
+	}
+	return false
+}
+
+// findWatchedIPMove reports the new IP when the device with mac shows up in
+// the ARP table under an address other than oldIP.
+func findWatchedIPMove(mac, oldIP string, entries []arpEntry) (string, bool) {
+	for _, e := range entries {
+		if strings.EqualFold(e.MAC, mac) && e.IP != "" && e.IP != oldIP {
+			return e.IP, true
+		}
+	}
+	return "", false
 }
 
 func findDevice(target string, database *db.Database) *db.Device {
