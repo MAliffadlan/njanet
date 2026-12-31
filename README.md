@@ -44,7 +44,26 @@ State runtime (lock, PID spoof, state scheduler) disimpan di `/run/njanet`; data
 
 ## **4. Instalasi**
 
-**Option A**: Build dari source (**Direkomendasikan**)
+**Cara cepat (tanpa build)** — unduh binary siap pakai dari [Releases](https://github.com/MAliffadlan/njanet/releases/latest):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/MAliffadlan/njanet/master/install.sh | sh
+```
+
+Atau unduh manual sesuai arsitektur mesin:
+
+| File | Untuk |
+|---|---|
+| `njanet-linux-amd64` | PC / laptop x86_64 |
+| `njanet-linux-arm64` | Raspberry Pi / ARM 64-bit |
+
+```bash
+curl -fsSL -o njanet https://github.com/MAliffadlan/njanet/releases/latest/download/njanet-linux-amd64
+chmod +x njanet
+sudo mv njanet /usr/local/bin/
+```
+
+**Build dari source** (untuk development)
 
 ```bash
 git clone https://github.com/MAliffadlan/njanet
@@ -53,7 +72,7 @@ go build -o njanet ./cmd/njanet
 sudo cp njanet /usr/local/bin/
 ```
 
-**Option B**: Install dependency ARP spoof
+**Dependency ARP spoof (opsional)**
 
 ```bash
 sudo apt install dsniff -y
