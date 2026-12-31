@@ -18,7 +18,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.22.x'
+          go-version: '1.26.x'
 
       # mattn/go-sqlite3 requires cgo; install the aarch64 cross compiler
       # so the arm64 build (Raspberry Pi) can link sqlite3.

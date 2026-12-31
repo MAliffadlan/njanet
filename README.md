@@ -18,7 +18,7 @@
 
 Diperlukan:
 - Sistem operasi **Linux**
-- **Go 1.22+** (untuk build dari source)
+- **Go 1.26+** (untuk build dari source)
 - **iproute2** (`tc`) dan **iptables** — untuk throttle/block
 - Tool **dsniff** (`sudo apt install dsniff`) — untuk ARP spoof
 - **python3** (fallback ARP spoof jika `arpspoof` tidak ada)
@@ -196,6 +196,7 @@ Throttle / Block:
 | HP Android, laptop Windows/Linux | Berfungsi |
 | iPhone (beberapa versi iOS) | Tergantung proteksi ARP |
 | VPN | Tidak berfungsi |
+| IPv6 | Throttle/block hanya membatasi IPv4. IPv6 target dinetralkan lewat RA blackhole (butuh IPv6 default route di laptop); tanpa itu trafik IPv6 tidak dibatasi |
 | Laptop mati / suspend | Throttle ikut mati |
 | Perangkat restart | Tanpa `--watch`, aturan hilang |
 | Target tidak terlihat di ARP | Block/throttle ditolak; scan dulu atau targetkan saat online |
