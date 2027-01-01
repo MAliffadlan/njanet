@@ -512,16 +512,55 @@ func cmdThrottle(ifaceName string) {
 		watchWG.Add(1)
 		go func() {
 			defer watchWG.Done()
-			reapply := func(mac, oldIP, newIP string, speed int) {
+			// A full scan takes several seconds; cancel it as soon as the
+			// operator asks to stop so cleanup is not stuck waiting for it.
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			go func() {
+				select {
+				case <-stopWatch:
+					cancel()
+				case <-ctx.Done():
+				}
+			}()
+			stopping := func() bool {
+				select {
+				case <-stopWatch:
+					return true
+				default:
+					return false
+				}
+			}
+			reapply := func(mac, oldIP, newIP string, speed int) bool {
+				if stopping() {
+					return false
+				}
 				fmt.Printf("\n🔍 %s changed IP: %s -> %s\n", mac, oldIP, newIP)
 				if err := ctrl.ThrottleDevice(&db.Device{MAC: mac, IP: newIP}, speed); err != nil {
 					fmt.Fprintf(os.Stderr, "   ⚠️  Gagal re-apply throttle ke %s: %v\n", newIP, err)
-					return
+					return false
 				}
 				database.UpdateWatchIP(mac, newIP)
 				fmt.Printf("   Re-applied throttle to %s\n", newIP)
+				return true
+			}
+			// pendingMove holds a wanted IP until it has been seen for two
+			// consecutive ticks; one dropped ping must not move the throttle.
+			pendingMove := map[string]*moveCandidate{}
+			moved := false
+			applyMove := func(mac, oldIP, newIP string, speed int) {
+				if !confirmMove(pendingMove, mac, newIP) {
+					return
+				}
+				clearMove(pendingMove, mac)
+				if reapply(mac, oldIP, newIP, speed) {
+					moved = true
+				}
 			}
 			for tick := 0; ; tick++ {
+				if stopping() {
+					return
+				}
 				entries, _ := database.GetWatchlist()
 				// /proc/net/arp is free to read and already shows the new IP
 				// right after a device reconnects, so check it every tick.
@@ -529,16 +568,18 @@ func cmdThrottle(ifaceName string) {
 				// a watched MAC is missing from the ARP table.
 				arpEntries := readARPEntries()
 				needScan := tick%6 == 0
-				moved := false
+				moved = false
 				for _, e := range entries {
 					if !e.Active || e.MAC == "" {
 						continue
 					}
-					if newIP, ok := findWatchedIPMove(e.MAC, e.IP, arpEntries); ok {
-						reapply(e.MAC, e.IP, newIP, e.SpeedKbps)
-						moved = true
+					if newIP, ok := watchedAddress(e.MAC, e.IP, arpEntries); ok {
+						applyMove(e.MAC, e.IP, newIP, e.SpeedKbps)
 						continue
 					}
+					// Address unchanged (or still settling): drop any pending
+					// move so a stale candidate can never be applied later.
+					clearMove(pendingMove, e.MAC)
 					if !arpHasMAC(arpEntries, e.MAC) {
 						needScan = true
 					}
@@ -546,19 +587,20 @@ func cmdThrottle(ifaceName string) {
 				if moved {
 					entries, _ = database.GetWatchlist()
 				}
-				if needScan {
-					ctx := context.Background()
+				if needScan && !stopping() {
 					result, err := sc.Scan(ctx)
 					if err == nil {
 						for _, e := range entries {
 							if !e.Active || e.MAC == "" {
 								continue
 							}
-							for _, d := range result.Devices {
-								if d.MAC == e.MAC && d.IP != e.IP {
-									reapply(e.MAC, e.IP, d.IP, e.SpeedKbps)
-									break
-								}
+							// Same rule as the ARP path: probe the addresses
+							// instead of trusting the scan alone, so a device
+							// that still answers on its current address is not
+							// moved just because the scan omitted it.
+							if scannedIP, ok := watchedAddress(e.MAC, e.IP, arpFromDevices(result.Devices)); ok {
+								applyMove(e.MAC, e.IP, scannedIP, e.SpeedKbps)
+								break
 							}
 						}
 					}

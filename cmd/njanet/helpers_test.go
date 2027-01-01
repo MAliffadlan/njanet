@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/MAliffadlan/njanet/internal/db"
 )
 
 func TestRunThrottleWatchdogReappliesAndWarns(t *testing.T) {
@@ -102,25 +104,53 @@ func TestNotifyShutdownSignalsIncludesSIGHUP(t *testing.T) {
 	}
 }
 
-func TestFindWatchedIPMove(t *testing.T) {
-	entries := []arpEntry{
-		{IP: "192.168.1.16", MAC: "3A:3B:6F:AD:49:C6"},
-		{IP: "192.168.1.20", MAC: "22:64:25:31:9C:B9"},
+func TestARPFromDevices(t *testing.T) {
+	devices := []*db.Device{
+		{IP: "192.168.1.6", MAC: "00:30:18:c8:d7:76"},
+		{IP: "", MAC: "aa:bb:cc:dd:ee:ff"},
+		{IP: "192.168.1.9", MAC: ""},
+		nil,
 	}
-	if _, ok := findWatchedIPMove("3A:3B:6F:AD:49:C6", "192.168.1.16", entries); ok {
-		t.Fatal("same IP must not count as a move")
+	got := arpFromDevices(devices)
+	if len(got) != 1 {
+		t.Fatalf("len = %d, want 1 (invalid entries dropped): %#v", len(got), got)
 	}
-	if got, ok := findWatchedIPMove("22:64:25:31:9C:B9", "192.168.1.2", entries); !ok || got != "192.168.1.20" {
-		t.Fatalf("move = %q, %v; want 192.168.1.20, true", got, ok)
+	if got[0].IP != "192.168.1.6" || got[0].MAC != "00:30:18:C8:D7:76" {
+		t.Fatalf("entry = %#v, want {192.168.1.6 00:30:18:C8:D7:76}", got[0])
 	}
-	// MAC comparison is case-insensitive and a missing MAC is not a move.
-	if _, ok := findWatchedIPMove("aa:bb:cc:dd:ee:ff", "192.168.1.9", entries); ok {
-		t.Fatal("unknown MAC must not count as a move")
+}
+
+func TestWatchedAddress(t *testing.T) {
+	const mac = "00:30:18:C8:D7:76"
+
+	// Nothing in ARP for the MAC: no answer, keep looking.
+	if got, ok := watchedAddress(mac, "192.168.1.6", nil); ok {
+		t.Fatalf("empty ARP gave %q; want no move", got)
 	}
-	if !arpHasMAC(entries, "3a:3b:6f:ad:49:c6") {
-		t.Fatal("arpHasMAC should match case-insensitively")
+	// Only the tracked address: not a move.
+	one := []arpEntry{{IP: "192.168.1.6", MAC: mac}}
+	if got, ok := watchedAddress(mac, "192.168.1.6", one); ok {
+		t.Fatalf("same address gave %q; want no move", got)
 	}
-	if arpHasMAC(entries, "aa:bb:cc:dd:ee:ff") {
-		t.Fatal("arpHasMAC matched unknown MAC")
+	// The old address is gone and a new one is present: a real move.
+	moved := []arpEntry{{IP: "192.168.1.7", MAC: mac}}
+	if got, ok := watchedAddress(mac, "192.168.1.6", moved); !ok || got != "192.168.1.7" {
+		t.Fatalf("got %q, %v; want 192.168.1.7, true", got, ok)
+	}
+	// Both addresses present (second lease or stale neighbour entry): the
+	// tracked address wins, so the watcher does not flip between them.
+	two := []arpEntry{{IP: "192.168.1.6", MAC: mac}, {IP: "192.168.1.7", MAC: mac}}
+	if got, ok := watchedAddress(mac, "192.168.1.6", two); ok {
+		t.Fatalf("old address still listed gave %q; want no move", got)
+	}
+	// Order in the ARP table must not matter.
+	twoRev := []arpEntry{{IP: "192.168.1.7", MAC: mac}, {IP: "192.168.1.6", MAC: mac}}
+	if got, ok := watchedAddress(mac, "192.168.1.6", twoRev); ok {
+		t.Fatalf("reversed ARP gave %q; want no move", got)
+	}
+	// A different MAC never causes a move for this one.
+	other := []arpEntry{{IP: "192.168.1.9", MAC: "AA:BB:CC:DD:EE:FF"}}
+	if got, ok := watchedAddress(mac, "192.168.1.6", other); ok {
+		t.Fatalf("unrelated MAC gave %q; want no move", got)
 	}
 }

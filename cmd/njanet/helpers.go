@@ -78,15 +78,88 @@ func arpHasMAC(entries []arpEntry, mac string) bool {
 	return false
 }
 
-// findWatchedIPMove reports the new IP when the device with mac shows up in
-// the ARP table under an address other than oldIP.
-func findWatchedIPMove(mac, oldIP string, entries []arpEntry) (string, bool) {
+// arpFromDevices adapts a scanner result to the same shape as
+// readARPEntries, so the move check is identical for both data sources.
+func arpFromDevices(devices []*db.Device) []arpEntry {
+	entries := make([]arpEntry, 0, len(devices))
+	for _, d := range devices {
+		if d == nil || d.IP == "" || d.MAC == "" {
+			continue
+		}
+		entries = append(entries, arpEntry{IP: d.IP, MAC: strings.ToUpper(d.MAC)})
+	}
+	return entries
+}
+
+// watchedAddress decides which address a watched MAC is really using.
+//
+// A device can show up under more than one address (a second lease, an alias,
+// or a stale neighbour entry next to the fresh one). Trusting any second entry
+// makes the watcher flip the throttle between those addresses, and every flip
+// tears down and recreates the spoof -- which itself drops a few packets, so
+// probing with ping makes the flapping worse instead of better. The rule is
+// therefore ARP-only: the current address wins for as long as it is still in
+// the table, and a move is reported only once it is gone.
+func watchedAddress(mac, oldIP string, entries []arpEntry) (string, bool) {
+	var candidates []string
 	for _, e := range entries {
-		if strings.EqualFold(e.MAC, mac) && e.IP != "" && e.IP != oldIP {
-			return e.IP, true
+		if !strings.EqualFold(e.MAC, mac) || e.IP == "" {
+			continue
+		}
+		dup := false
+		for _, c := range candidates {
+			if c == e.IP {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			candidates = append(candidates, e.IP)
 		}
 	}
-	return "", false
+	if len(candidates) == 0 {
+		return "", false
+	}
+	if containsString(candidates, oldIP) {
+		return "", false
+	}
+	return candidates[0], true
+}
+
+func containsString(list []string, want string) bool {
+	for _, s := range list {
+		if s == want {
+			return true
+		}
+	}
+	return false
+}
+
+// moveCandidate tracks how many consecutive watch ticks want to move a MAC to
+// the same new address. A move is only applied once the same target is seen
+// twice in a row: one dropped ping or one stale neighbour entry is common on
+// WiFi and must not move a healthy throttle (moving it stops and re-creates
+// the spoof, which briefly cuts the device off).
+type moveCandidate struct {
+	IP    string
+	Ticks int
+}
+
+// confirmMove records candidate as the wanted address for mac and reports
+// whether it has now been stable long enough to apply.
+func confirmMove(state map[string]*moveCandidate, mac, candidate string) bool {
+	cur := state[mac]
+	if cur == nil || cur.IP != candidate {
+		state[mac] = &moveCandidate{IP: candidate, Ticks: 1}
+		return false
+	}
+	cur.Ticks++
+	return cur.Ticks >= 2
+}
+
+// clearMove forgets a pending move, used when the device stops looking moved.
+func clearMove(state map[string]*moveCandidate, mac string) {
+	delete(state, mac)
 }
 
 func findDevice(target string, database *db.Database) *db.Device {
