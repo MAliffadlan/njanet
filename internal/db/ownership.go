@@ -17,38 +17,57 @@ type stateOwner struct {
 	gid int
 }
 
-// ownerForPath returns the invoking sudo user only when dir is strictly inside
-// that user's home. This prevents a root process from chowning arbitrary paths
-// (e.g. "." or "/") just because SUDO_UID happens to be set.
+// ownerForPath returns the invoking sudo/pkexec user only when dir is strictly
+// inside that user's home. This prevents a root process from chowning arbitrary
+// paths (e.g. "." or "/") just because SUDO_UID happens to be set.
 func ownerForPath(dir string) *stateOwner {
 	if os.Geteuid() != 0 {
 		return nil
 	}
-	uidRaw := os.Getenv("SUDO_UID")
-	if uidRaw == "" {
+	uid, gid, home, ok := invokingUser(os.Getenv)
+	if !ok {
 		return nil
 	}
-	uid, err := strconv.Atoi(uidRaw)
-	if err != nil || uid < 0 {
-		return nil
-	}
-	gid := uid
-	if gidRaw := os.Getenv("SUDO_GID"); gidRaw != "" {
-		if g, err := strconv.Atoi(gidRaw); err == nil && g >= 0 {
-			gid = g
-		}
-	}
-	u, err := user.LookupId(uidRaw)
-	if err != nil || u.HomeDir == "" {
-		return nil
-	}
-	home := filepath.Clean(u.HomeDir)
+	home = filepath.Clean(home)
 	dir = filepath.Clean(dir)
 	rel, err := filepath.Rel(home, dir)
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return nil
 	}
 	return &stateOwner{uid: uid, gid: gid}
+}
+
+// invokingUser resolves the uid/gid/home of the user who started this process
+// through sudo (SUDO_UID/SUDO_GID) or pkexec (PKEXEC_UID). pkexec does not set
+// SUDO_*, so without the PKEXEC_UID fallback files created through it stay
+// owned by root and the normal user can no longer open the database.
+func invokingUser(getenv func(string) string) (uid, gid int, home string, ok bool) {
+	uidRaw := getenv("SUDO_UID")
+	gidRaw := getenv("SUDO_GID")
+	if uidRaw == "" {
+		uidRaw = getenv("PKEXEC_UID")
+		gidRaw = ""
+	}
+	if uidRaw == "" {
+		return 0, 0, "", false
+	}
+	uid, err := strconv.Atoi(uidRaw)
+	if err != nil || uid < 0 {
+		return 0, 0, "", false
+	}
+	u, err := user.LookupId(uidRaw)
+	if err != nil || u.HomeDir == "" {
+		return 0, 0, "", false
+	}
+	gid = uid
+	if gidRaw != "" {
+		if g, err := strconv.Atoi(gidRaw); err == nil && g >= 0 {
+			gid = g
+		}
+	} else if pg, err := strconv.Atoi(u.Gid); err == nil && pg >= 0 {
+		gid = pg
+	}
+	return uid, gid, u.HomeDir, true
 }
 
 func openNoFollow(path string, flags int, mode uint32) (*os.File, error) {

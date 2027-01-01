@@ -115,16 +115,7 @@ CONTOH
 }
 
 func init() {
-	home := os.Getenv("HOME")
-	if sudoUser := os.Getenv("SUDO_USER"); sudoUser != "" {
-		// When running with sudo, use the original user's home. Resolve it
-		// from the passwd entry so custom home directories also work.
-		if u, err := user.Lookup(sudoUser); err == nil && u.HomeDir != "" {
-			home = u.HomeDir
-		} else {
-			home = "/home/" + sudoUser
-		}
-	}
+	home := invokingUserHome(os.Getenv)
 	if home == "" {
 		var err error
 		home, err = os.UserHomeDir()
@@ -134,4 +125,24 @@ func init() {
 		}
 	}
 	dbPath = filepath.Join(home, ".njanet", "njanet.db")
+}
+
+// invokingUserHome returns the home directory of the user who started njanet,
+// also when it runs through sudo (SUDO_USER) or pkexec (PKEXEC_UID). pkexec
+// does not set SUDO_* and keeps HOME=/root, so without this the database ends
+// up in /root/.njanet instead of the caller's home.
+func invokingUserHome(getenv func(string) string) string {
+	if sudoUser := getenv("SUDO_USER"); sudoUser != "" {
+		// Resolve from the passwd entry so custom home directories also work.
+		if u, err := user.Lookup(sudoUser); err == nil && u.HomeDir != "" {
+			return u.HomeDir
+		}
+		return "/home/" + sudoUser
+	}
+	if uid := getenv("PKEXEC_UID"); uid != "" {
+		if u, err := user.LookupId(uid); err == nil && u.HomeDir != "" {
+			return u.HomeDir
+		}
+	}
+	return getenv("HOME")
 }
