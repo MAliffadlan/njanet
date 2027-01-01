@@ -225,3 +225,62 @@ func TestEnsureChainRulePropagatesFailure(t *testing.T) {
 		t.Fatal("expected iptables failure to propagate")
 	}
 }
+
+func TestIptablesRuleExistsTreatsMissingChainAsAbsent(t *testing.T) {
+	// nf_tables reports a missing target chain for -C with exit 2 and
+	// "Chain 'X' does not exist"; -S reports "No chain/target/match" with
+	// exit 1. Both mean the rule/chain is absent.
+	nf2 := fakeTool(t, "iptables", `echo "iptables v1.8.11 (nf_tables): Chain '`+firewallChain+`' does not exist" >&2
+exit 2
+`)
+	c := &Controller{iptablesPath: nf2}
+	if exists, err := c.iptablesRuleExists("-C", "FORWARD", "-j", firewallChain); err != nil || exists {
+		t.Fatalf("missing chain -C = %v, %v; want false, nil", exists, err)
+	}
+
+	// nf_tables: "iptables v1.8.11 (nf_tables): Chain 'NJANET_FWD' does not exist"
+	nf := fakeTool(t, "iptables", `echo "iptables v1.8.11 (nf_tables): Chain '`+firewallChain+`' does not exist" >&2
+exit 1
+`)
+	c.iptablesPath = nf
+	exists, err := c.iptablesRuleExists("-S", firewallChain)
+	if err != nil {
+		t.Fatalf("missing nf_tables chain reported as error: %v", err)
+	}
+	if exists {
+		t.Fatal("missing chain reported as existing")
+	}
+
+	// Legacy backend message must keep working too.
+	legacy := fakeTool(t, "iptables", `echo "iptables: No chain/target/match by that name." >&2
+exit 1
+`)
+	c.iptablesPath = legacy
+	if exists, err := c.iptablesRuleExists("-S", firewallChain); err != nil || exists {
+		t.Fatalf("legacy missing chain = %v, %v; want false, nil", exists, err)
+	}
+
+	// A real failure (exit 2, permission denied) must still be an error so
+	// unblock does not falsely claim success.
+	other := fakeTool(t, "iptables", `echo "can't initialize iptables table: Permission denied" >&2
+exit 2
+`)
+	c.iptablesPath = other
+	if _, err := c.iptablesRuleExists("-S", firewallChain); err == nil {
+		t.Fatal("non-missing-chain failure was swallowed")
+	}
+}
+
+func TestCleanupFirewallSucceedsWithNoChain(t *testing.T) {
+	// Reset on a machine that never blocked anyone must not fail.
+	script := fakeTool(t, "iptables", `case "$*" in
+  *"-S `+firewallChain+`"*) echo "iptables v1.8.11 (nf_tables): Chain '`+firewallChain+`' does not exist" >&2; exit 1 ;;
+  *"-C FORWARD -j `+firewallChain+`"*) echo "iptables: No chain/target/match by that name." >&2; exit 1 ;;
+  *) exit 0 ;;
+esac
+`)
+	c := &Controller{iptablesPath: script, stateDir: t.TempDir()}
+	if err := c.cleanupFirewall(); err != nil {
+		t.Fatalf("cleanupFirewall on empty state: %v", err)
+	}
+}

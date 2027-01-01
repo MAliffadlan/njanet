@@ -129,12 +129,18 @@ func (c *Controller) iptablesRuleExists(args ...string) (bool, error) {
 		return true, nil
 	}
 	msg := strings.TrimSpace(string(out))
+	// nf_tables reports a missing target chain for -C with exit 2 and
+	// "Chain 'X' does not exist"; -S reports "No chain/target/match" with
+	// exit 1. Both mean the rule/chain is absent. Any other failure must not
+	// be mistaken for an absent rule (unblock would falsely succeed).
+	if strings.Contains(msg, "does not exist") || strings.Contains(msg, "No chain/target/match") ||
+		strings.Contains(msg, "No chain") {
+		return false, nil
+	}
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-		// iptables uses exit 1 for "no such rule/chain"; other failures must
-		// not be mistaken for an absent rule (unblock would falsely succeed).
-		if msg == "" || strings.Contains(msg, "does a matching rule exist") ||
-			strings.Contains(msg, "No chain/target/match") || strings.Contains(msg, "No chain") {
+		// Exit 1 without a message: iptables' generic "no such rule".
+		if msg == "" || strings.Contains(msg, "does a matching rule exist") {
 			return false, nil
 		}
 	}
