@@ -256,3 +256,31 @@ func TestProtectedAndWatch(t *testing.T) {
 		t.Errorf("after deactivate got %d entries, want 0", len(watch))
 	}
 }
+
+func TestDeactivateAllWatches(t *testing.T) {
+	d := openTestDB(t)
+	for _, mac := range []string{"AA:BB:CC:DD:EE:01", "AA:BB:CC:DD:EE:02"} {
+		if err := d.AddWatch(mac, "192.168.1.9", "throttle", 64, false); err != nil {
+			t.Fatalf("AddWatch(%s): %v", mac, err)
+		}
+	}
+	// Deactivate one: the other must stay active.
+	if err := d.DeactivateWatch("AA:BB:CC:DD:EE:01"); err != nil {
+		t.Fatalf("DeactivateWatch: %v", err)
+	}
+	watch, err := d.GetWatchlist()
+	if err != nil || len(watch) != 1 || watch[0].MAC != "AA:BB:CC:DD:EE:02" {
+		t.Fatalf("GetWatchlist = %+v, %v; want only AA:BB:CC:DD:EE:02", watch, err)
+	}
+	// DeactivateAllWatches clears whatever is left, and is safe when empty.
+	if err := d.DeactivateAllWatches(); err != nil {
+		t.Fatalf("DeactivateAllWatches: %v", err)
+	}
+	watch, err = d.GetWatchlist()
+	if err != nil || len(watch) != 0 {
+		t.Fatalf("after DeactivateAllWatches got %+v, %v; want none", watch, err)
+	}
+	if err := d.DeactivateAllWatches(); err != nil {
+		t.Fatalf("DeactivateAllWatches on empty: %v", err)
+	}
+}

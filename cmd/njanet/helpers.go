@@ -135,6 +135,22 @@ func containsString(list []string, want string) bool {
 	return false
 }
 
+// filterWatchByMAC keeps only the entries for one device. The throttle command
+// watches exactly the device it throttled; a leftover active entry for another
+// MAC must never be re-applied from this process.
+func filterWatchByMAC(entries []*db.WatchEntry, mac string) []*db.WatchEntry {
+	if mac == "" {
+		return nil
+	}
+	out := make([]*db.WatchEntry, 0, 1)
+	for _, e := range entries {
+		if e != nil && strings.EqualFold(e.MAC, mac) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 // moveCandidate tracks how many consecutive watch ticks want to move a MAC to
 // the same new address. A move is only applied once the same target is seen
 // twice in a row: one dropped ping or one stale neighbour entry is common on

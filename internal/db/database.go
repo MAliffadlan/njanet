@@ -392,6 +392,14 @@ func (d *Database) DeactivateWatch(mac string) error {
 	return err
 }
 
+// DeactivateAllWatches clears every active watch entry. Used by reset, which
+// removes all tc/iptables state and must not leave a watcher behind that
+// re-applies a throttle on the next session.
+func (d *Database) DeactivateAllWatches() error {
+	_, err := d.Exec("UPDATE watchlist SET active = 0 WHERE active = 1")
+	return err
+}
+
 // --- Scan History ---
 
 func (d *Database) LogScan(total, online int) error {

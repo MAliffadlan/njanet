@@ -461,6 +461,12 @@ func cmdThrottle(ifaceName string) {
 			if err := database.UpdateDeviceSpeed(dev.MAC, 0); err != nil {
 				fmt.Fprintf(os.Stderr, "Warning: gagal update status DB: %v\n", err)
 			}
+			// Lepas throttle juga menghentikan watch: kalau tidak, entri
+			// watch tetap active dan sesi throttle berikutnya untuk
+			// perangkat lain ikut memantau perangkat ini.
+			if err := database.DeactivateWatch(dev.MAC); err != nil {
+				fmt.Fprintf(os.Stderr, "Warning: gagal hapus watch: %v\n", err)
+			}
 		}
 		fmt.Printf("⚡ Unlimited: %s\n", target)
 		return
@@ -557,11 +563,18 @@ func cmdThrottle(ifaceName string) {
 					moved = true
 				}
 			}
+			// Only the device this command throttled is watched. A stale
+			// active entry for another MAC (crashed session, `t IP 0` before
+			// the watch fix) must never be re-applied from here.
+			ownWatch := func() []*db.WatchEntry {
+				entries, _ := database.GetWatchlist()
+				return filterWatchByMAC(entries, dev.MAC)
+			}
 			for tick := 0; ; tick++ {
 				if stopping() {
 					return
 				}
-				entries, _ := database.GetWatchlist()
+				entries := ownWatch()
 				// /proc/net/arp is free to read and already shows the new IP
 				// right after a device reconnects, so check it every tick.
 				// A full network scan runs only every 6th tick (60s) or when
@@ -585,7 +598,7 @@ func cmdThrottle(ifaceName string) {
 					}
 				}
 				if moved {
-					entries, _ = database.GetWatchlist()
+					entries = ownWatch()
 				}
 				if needScan && !stopping() {
 					result, err := sc.Scan(ctx)
@@ -1000,6 +1013,9 @@ func cmdReset(ifaceName string) {
 				fmt.Fprintf(os.Stderr, "Warning: gagal update DB untuk %s: %v\n", dev.MAC, err)
 			}
 		}
+	}
+	if err := database.DeactivateAllWatches(); err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: gagal hapus watchlist: %v\n", err)
 	}
 	fmt.Println("✅ All NjaNet rules reset")
 }

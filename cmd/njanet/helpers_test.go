@@ -154,3 +154,27 @@ func TestWatchedAddress(t *testing.T) {
 		t.Fatalf("unrelated MAC gave %q; want no move", got)
 	}
 }
+
+func TestFilterWatchByMAC(t *testing.T) {
+	entries := []*db.WatchEntry{
+		{MAC: "00:30:18:C8:D7:76", IP: "192.168.1.6", SpeedKbps: 32},
+		{MAC: "AA:BB:CC:DD:EE:FF", IP: "192.168.1.9", SpeedKbps: 64},
+		nil,
+	}
+	// Only the throttled device is kept, even when another entry is active.
+	got := filterWatchByMAC(entries, "00:30:18:C8:D7:76")
+	if len(got) != 1 || got[0].IP != "192.168.1.6" {
+		t.Fatalf("got %+v; want only 192.168.1.6 entry", got)
+	}
+	// Case-insensitive match, like the rest of the watch code.
+	if got := filterWatchByMAC(entries, "00:30:18:c8:d7:76"); len(got) != 1 {
+		t.Fatalf("lowercase MAC matched %d entries, want 1", len(got))
+	}
+	// Unknown MAC and empty MAC must not match anything.
+	if got := filterWatchByMAC(entries, "11:22:33:44:55:66"); len(got) != 0 {
+		t.Fatalf("unknown MAC matched %+v; want none", got)
+	}
+	if got := filterWatchByMAC(entries, ""); len(got) != 0 {
+		t.Fatalf("empty MAC matched %+v; want none", got)
+	}
+}
